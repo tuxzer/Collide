@@ -1,14 +1,17 @@
 name: Release
 
-# Builds Collide.app and attaches Collide-<version>.zip to a GitHub release.
-# Runs when a release is published, or by hand for an existing tag.
+# Builds Collide.app and publishes it as a GitHub release.
+#  - Run by hand (Actions › Release › Run workflow) with a tag such as v1.0.0:
+#    builds from the chosen branch, creates the release and tag if missing,
+#    using docs/releases/<tag>.md as the notes, and attaches the zip.
+#  - Publishing a release in the GitHub UI also builds and attaches the zip.
 on:
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to build and upload to (e.g. v1.0.0)
+        description: Release tag (e.g. v1.0.0)
         required: true
 
 permissions:
@@ -22,8 +25,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - name: Test CollideCore
         run: swift test
       - name: Set version from tag
@@ -36,5 +37,13 @@ jobs:
         run: scripts/bundle.sh
       - name: Zip app
         run: ditto -c -k --keepParent build/Collide.app "build/Collide-$VERSION.zip"
+      - name: Create release if missing
+        run: |
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            NOTES="docs/releases/$TAG.md"
+            [ -f "$NOTES" ] || NOTES=/dev/null
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Collide $VERSION" --notes-file "$NOTES"
+          fi
       - name: Upload to release
         run: gh release upload "$TAG" "build/Collide-$VERSION.zip" --clobber --repo "$GITHUB_REPOSITORY"
