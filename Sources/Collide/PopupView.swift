@@ -116,7 +116,8 @@ struct PopupView: View {
         .padding(.top, 12)
 
         if model.layouts.count > 1 {
-            Text("ALSO FITS \(min(model.windowCount, sel.windowCount)) WINDOWS")
+            let n = min(model.windowCount, sel.windowCount)
+            Text("ALSO FITS \(n) WINDOW\(n == 1 ? "" : "S")")
                 .font(.system(size: 11, weight: .semibold)).kerning(0.6).foregroundStyle(Grove.paperMuted)
                 .padding(.top, 16).padding(.bottom, 6).padding(.horizontal, 2)
             HStack(spacing: 6) {
@@ -133,7 +134,7 @@ struct PopupView: View {
     @ViewBuilder private var empty: some View {
         Text(countLine).font(.system(size: 12)).foregroundStyle(Grove.paperMuted)
         Text("Nothing to arrange yet").font(Grove.heading(20)).padding(.top, 2).padding(.bottom, 6)
-        Text("Open two or more windows on this display and Collide will suggest a layout.")
+        Text("Open a window on this display and Collide will suggest a layout.")
             .font(.system(size: 13)).foregroundStyle(Grove.paperMuted).fixedSize(horizontal: false, vertical: true)
     }
 
@@ -204,9 +205,11 @@ struct ArrangeBoard: View {
                     }
                 }
             }
-            Text(selected == nil ? "Drag a window onto another to swap them, or click two windows."
-                                 : "Now click where it should go.")
-                .font(.system(size: 11)).foregroundStyle(Grove.paperMuted)
+            if order.count > 1 {
+                Text(selected == nil ? "Drag a window onto another to swap them, or click two windows."
+                                     : "Now click where it should go.")
+                    .font(.system(size: 11)).foregroundStyle(Grove.paperMuted)
+            }
         }
     }
 

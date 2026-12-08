@@ -28,13 +28,20 @@ final class LayoutTests: XCTestCase {
         XCTAssertEqual(LayoutSuggester.suggestions(for: 4, from: all).first?.id, "half3")
         XCTAssertEqual(LayoutSuggester.suggestions(for: 2, from: all).first?.id, "halves")
         XCTAssertEqual(LayoutSuggester.suggestions(for: 3, from: all).first?.id, "halfstack")
-        XCTAssertTrue(LayoutSuggester.suggestions(for: 1, from: all).isEmpty)
+        XCTAssertEqual(LayoutSuggester.suggestions(for: 1, from: all).map(\.id), ["centre", "max"])
+        XCTAssertTrue(LayoutSuggester.suggestions(for: 0, from: all).isEmpty)
     }
 
     func testSuggestionsFallBackToLargestThatFits() {
         let s = LayoutSuggester.suggestions(for: 6, from: CollideSettings().allLayouts)
         XCTAssertFalse(s.isEmpty)
         XCTAssertTrue(s.allSatisfy { $0.windowCount == 4 })
+    }
+
+    func testSingleWindowLayoutsAreLastResortForManyWindows() {
+        let singles = [LayoutLibrary.maximised, LayoutLibrary.centred]
+        XCTAssertTrue(LayoutSuggester.suggestions(for: 3, from: singles + [LayoutLibrary.halves]).allSatisfy { $0.windowCount == 2 })
+        XCTAssertEqual(LayoutSuggester.suggestions(for: 3, from: singles).count, 2)
     }
 
     func testHiddenLayoutsAreNotSuggested() {

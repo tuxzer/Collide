@@ -119,23 +119,18 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         var layouts = s.suggestLayouts
             ? LayoutSuggester.suggestions(for: count, from: s.allLayouts, excluding: s.hiddenFromSuggestions) : []
         let isSuggestion = !layouts.isEmpty
-        if layouts.isEmpty && count >= 2 {
+        if layouts.isEmpty && count >= 1 {
             // Suggestions off: lead with the layout picked in Settings, then the built-ins.
-            layouts = [store.selectedLayout] + LayoutLibrary.builtIn.filter { $0.id != s.selectedLayoutID }
+            let fits = LayoutLibrary.builtIn.filter { $0.id != s.selectedLayoutID && (count == 1) == ($0.windowCount == 1) }
+            layouts = [store.selectedLayout] + fits
         }
 
         // Slot order per layout: the arrangement you already have, if any.
         var orders: [String: [Int]] = [:]
         var current: LayoutPreset?
         if let ctx {
-            let frames = ctx.windows.map(\.frame)
-            for l in s.allLayouts where l.windowCount <= count {
-                let slots = LayoutMath.frames(for: l, in: ctx.area, gap: s.gap, edge: s.edgePadding)
-                if let o = SlotMatching.currentOrder(windows: frames, slots: slots) {
-                    orders[l.id] = o
-                    if current == nil || l.windowCount > current!.windowCount { current = l }
-                }
-            }
+            (current, orders) = SlotMatching.current(windows: ctx.windows.map(\.frame), layouts: s.allLayouts,
+                                                     area: ctx.area, gap: s.gap, edge: s.edgePadding)
         }
         // Already arranged? Lead with that layout so you can swap windows in it.
         if let current {
