@@ -1,0 +1,26 @@
+name: UI snapshots
+
+# On pushes to claude/ branches: builds the app, renders the settings tabs and popup, and
+# commits the PNGs to Design/screenshots on the same branch.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+
+permissions:
+  contents: write
+
+jobs:
+  snapshots:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/bundle.sh
+      - run: build/Collide.app/Contents/MacOS/Collide --snapshot Design/screenshots
+      - name: Commit screenshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Design/screenshots
+          git diff --cached --quiet || git commit -m "Update UI screenshots [skip ci]"
+          git push

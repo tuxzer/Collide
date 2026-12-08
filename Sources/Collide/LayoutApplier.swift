@@ -1,0 +1,81 @@
+import AppKit
+import CollideCore
+
+/// What's on one display right now, from the popup's point of view.
+struct ScreenContext {
+    var screen: NSScreen
+    /// Visible frame (minus menu bar and Dock) in AX coordinates.
+    var area: Rect
+    /// Managed windows on this display, in the order they'd fill layout slots:
+    /// most recently focused first, so the window you're using gets slot 0.
+    var windows: [WindowSnapshot]
+
+    var name: String { screen.localizedName }
+}
+
+/// Moves real windows into a layout. A minimal first version: the collision
+/// engine (step 2) will take over animation and soft snapping.
+@MainActor
+enum LayoutApplier {
+    /// AX coordinates have a top-left origin on the primary display.
+    static func axRect(_ r: NSRect) -> Rect {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? r.maxY
+        return Rect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
+    }
+
+    /// The display to arrange: the one holding the focused window, else the
+    /// one under the mouse, else the main one.
+    static func context(tracker: WindowTracker) -> ScreenContext? {
+        let store = tracker.store
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return nil }
+
+        func screen(containing p: Point) -> NSScreen? {
+            screens.first { axRect($0.frame).contains(p) }
+        }
+        var target: NSScreen?
+        if let f = store.focusedID, let w = store[f], w.participatesInLayout { target = screen(containing: w.frame.center) }
+        if target == nil {
+            let m = NSEvent.mouseLocation
+            target = screens.first { NSMouseInRect(m, $0.frame, false) }
+        }
+        let s = target ?? NSScreen.main ?? screens[0]
+        let full = axRect(s.frame)
+
+        let rank = Dictionary(store.focusOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let windows = store.managed
+            .filter { $0.participatesInLayout && full.contains($0.frame.center) }
+            .sorted { a, b in
+                let ra = rank[a.id] ?? Int.max, rb = rank[b.id] ?? Int.max
+                if ra != rb { return ra < rb }
+                return (a.frame.minX, a.frame.minY) < (b.frame.minX, b.frame.minY)
+            }
+        return ScreenContext(screen: s, area: axRect(s.visibleFrame), windows: windows)
+    }
+
+    /// Places the first `preset.windowCount` windows; any extra stay put.
+    @discardableResult
+    static func apply(_ preset: LayoutPreset, tracker: WindowTracker, settings: CollideSettings) -> Int {
+        guard let ctx = context(tracker: tracker) else { return 0 }
+        let frames = LayoutMath.frames(for: preset, in: ctx.area, gap: settings.gap, edge: settings.edgePadding)
+        var moved = 0
+        for (w, f) in zip(ctx.windows, frames) {
+            if tracker.element(for: w.id)?.setFrame(f) == true { moved += 1 }
+        }
+        Log.info("applied \(preset.name) to \(moved) window(s) on \(ctx.name)")
+        return moved
+    }
+
+    /// The current arrangement on the focused display as a unit-space layout,
+    /// for "New from current windows".
+    static func captureCurrent(tracker: WindowTracker) -> [UnitRect]? {
+        guard let ctx = context(tracker: tracker), ctx.windows.count >= 1 else { return nil }
+        let a = ctx.area
+        func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
+        return ctx.windows.prefix(9).map { w in
+            let x = clamp((w.frame.minX - a.minX) / a.width), y = clamp((w.frame.minY - a.minY) / a.height)
+            let r = clamp((w.frame.maxX - a.minX) / a.width), b = clamp((w.frame.maxY - a.minY) / a.height)
+            return UnitRect(x, y, max(0.05, r - x), max(0.05, b - y))
+        }
+    }
+}

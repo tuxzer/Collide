@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Test CollideCore
+        run: swift test
+      - name: Build app bundle
+        run: scripts/bundle.sh
+      - name: Zip app
+        run: ditto -c -k --keepParent build/Collide.app build/Collide.zip
+      - name: Render UI snapshots
+        run: build/Collide.app/Contents/MacOS/Collide --snapshot build/snapshots
+      - name: Upload UI snapshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: build/snapshots
+      - name: Upload Collide.app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Collide
+          path: build/Collide.zip
