@@ -59,6 +59,14 @@ final class WindowTracker: NSObject {
         pruneDeadWindows()
     }
 
+    /// Rescan one app right now, e.g. when a drag starts on a window we
+    /// haven't been told about yet. Cheap compared with a full resync.
+    func refresh(pid: pid_t) {
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+        track(app)
+        if let obs = observers[pid] { scan(obs) }
+    }
+
     private func track(_ running: NSRunningApplication) {
         let pid = running.processIdentifier
         // .regular = apps with a Dock icon. Menu bar utilities' popovers are ghosts anyway.

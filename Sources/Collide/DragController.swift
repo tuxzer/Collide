@@ -4,9 +4,10 @@ import CollideCore
 
 /// Watches the mouse and turns window drags into live collisions.
 ///
-/// On mouse-down it notes which managed window is under the pointer and where
-/// every window on that display is. While the button is held it reads that
-/// window's frame (at most ~90 times a second), asks the pure
+/// On mouse-down it asks the window server which window is under the pointer
+/// and where every visible window on that display is. While the button is
+/// held a 90 Hz timer reads the dragged window's frame from the window server
+/// (Accessibility lags during title-bar drags), asks the pure
 /// `CollisionEngine` where the neighbours should be, and moves only the ones
 /// that changed. On mouse-up it snaps the dropped window, resolves once more,
 /// and animates everything into place.
@@ -21,9 +22,12 @@ final class DragController {
     private var monitor: Any?
     private let overlay = SnapOverlay()
     private let animator = FrameAnimator()
+    private let enhancedUI = EnhancedUISuspender()
 
     /// Minimum sizes apps enforced when we tried to shrink their windows.
     private var learnedMinSizes: [WindowID: Size] = [:]
+
+    private enum Mode { case collide, free, swap }
 
     private struct Drag {
         var session: DragSession
@@ -34,10 +38,13 @@ final class DragController {
         var memory = DragMemory()
         /// What we last asked each neighbour to be.
         var applied: [WindowID: Rect] = [:]
-        var lastTick: TimeInterval = 0
-        var tickScheduled = false
+        /// Frame and mode the last tick resolved, so idle ticks cost nothing.
+        var lastFrame: Rect?
+        var lastMode: Mode?
     }
     private var drag: Drag?
+    private var timer: Timer?
+    private var dropping: (Drag, Point)?
 
     init(tracker: WindowTracker, store: SettingsStore) {
         self.tracker = tracker
@@ -46,6 +53,8 @@ final class DragController {
 
     func start() {
         guard monitor == nil else { return }
+        // One busy app must never stall a drag: cap every AX call.
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.3)
         monitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged]
         ) { [weak self] event in
@@ -57,17 +66,27 @@ final class DragController {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         drag = nil
+        stopTimer()
         overlay.hide()
+        enhancedUI.resumeAll()
     }
 
     private var settings: CollideSettings { store.settings }
 
     private func handle(_ event: NSEvent) {
         switch event.type {
-        case .leftMouseDown: begin(at: Self.axPoint(event))
-        case .leftMouseDragged, .flagsChanged: scheduleTick()
-        case .leftMouseUp: end(at: Self.axPoint(event))
-        default: break
+        case .leftMouseDown:
+            begin(at: Self.axPoint(event))
+        case .leftMouseDragged:
+            guard drag != nil else { return }
+            if timer == nil { startTimer() }
+            tick()
+        case .flagsChanged:
+            if drag != nil { tick() }
+        case .leftMouseUp:
+            end(at: Self.axPoint(event))
+        default:
+            break
         }
     }
 
@@ -76,43 +95,58 @@ final class DragController {
     private func begin(at p: Point) {
         finishDrop()
         drag = nil
+        stopTimer()
         overlay.hide()
-        guard settings.collisionsEnabled, tracker.isRunning,
-              let id = Self.windowUnder(p, ownPID: ProcessInfo.processInfo.processIdentifier),
-              let w = tracker.store[id], w.participatesInLayout,
-              let element = tracker.element(for: id) else { return }
+        guard settings.collisionsEnabled, tracker.isRunning else { return }
+
+        // The window server knows what's really on screen right now; the
+        // tracker's store can be a beat behind and also remembers windows
+        // on other Spaces, which must not act as invisible obstacles.
+        let visible = WindowServer.onScreen(excludingPID: ProcessInfo.processInfo.processIdentifier)
+        guard let hit = visible.first(where: { $0.frame.contains(p) }) else { return }
+        if tracker.store[hit.id] == nil { tracker.refresh(pid: hit.pid) }
+        guard let w = tracker.store[hit.id], w.participatesInLayout,
+              let element = tracker.element(for: hit.id) else { return }
         animator.cancel()
 
+        let start = hit.frame
         let screens = NSScreen.screens
-        guard let screen = screens.first(where: { LayoutApplier.axRect($0.frame).contains(w.frame.center) })
+        guard let screen = screens.first(where: { LayoutApplier.axRect($0.frame).contains(start.center) })
                 ?? screens.first else { return }
         let full = LayoutApplier.axRect(screen.frame)
         let area = LayoutApplier.axRect(screen.visibleFrame)
 
+        // Pick up windows the tracker hasn't heard of yet (new apps, missed
+        // notifications) so they collide too.
+        let unknown = Set(visible.filter { tracker.store[$0.id] == nil && full.contains($0.frame.center) }.map(\.pid))
+        for pid in unknown { tracker.refresh(pid: pid) }
+
         var others: [WindowID: Rect] = [:]
-        for o in tracker.store.managed where o.id != id && full.contains(o.frame.center) {
-            others[o.id] = o.frame
+        for v in visible where v.id != hit.id && full.contains(v.frame.center) {
+            guard let o = tracker.store[v.id], o.participatesInLayout else { continue }
+            others[v.id] = v.frame
         }
-        let start = element.frame ?? w.frame
-        let session = DragSession(activeID: id, start: start, others: others, area: area,
+        let session = DragSession(activeID: hit.id, start: start, others: others, area: area,
                                   minSizes: learnedMinSizes.filter { others[$0.key] != nil })
         drag = Drag(session: session, element: element, screen: full)
     }
 
     // MARK: Tick
 
-    private func scheduleTick() {
-        guard var d = drag, !d.tickScheduled else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        let wait = max(0, 1.0 / 90 - (now - d.lastTick))
-        d.tickScheduled = true
-        drag = d
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+    /// Polls while the button is held: the window server keeps moving the
+    /// window between mouse events, and neighbours should keep up with it.
+    private func startTimer() {
+        let t = Timer(timeInterval: 1.0 / 90, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
-    private enum Mode { case collide, free, swap }
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
 
     private func currentMode() -> Mode {
         let flags = NSEvent.modifierFlags
@@ -120,13 +154,20 @@ final class DragController {
         return flags.contains(.shift) ? .swap : .free
     }
 
+    /// The dragged window's live frame.
+    private func liveFrame(_ d: Drag) -> Rect? {
+        WindowServer.frame(of: d.session.activeID) ?? d.element.frame
+    }
+
     private func tick() {
         guard var d = drag else { return }
-        d.tickScheduled = false
-        d.lastTick = ProcessInfo.processInfo.systemUptime
         defer { drag = d }
 
-        guard settings.collisionsEnabled, let current = d.element.frame else { return }
+        guard settings.collisionsEnabled, let current = liveFrame(d) else { return }
+        let mode = currentMode()
+        if current == d.lastFrame, mode == d.lastMode { return }
+        d.lastFrame = current
+        d.lastMode = mode
         guard let interaction = lockedInteraction(&d, current: current) else { return }
 
         // Dragged onto another display: leave this one as it was.
@@ -136,7 +177,7 @@ final class DragController {
             return
         }
 
-        switch currentMode() {
+        switch mode {
         case .free:
             restore(&d)
             overlay.hide()
@@ -149,7 +190,7 @@ final class DragController {
                 overlay.hide()
             }
         case .collide:
-            let config = engineConfig(for: d.session)
+            let config = EngineConfig(settings: settings)
             let res = CollisionEngine.resolve(d.session, proposed: current, interaction: interaction,
                                               config: config, memory: &d.memory)
             apply(res.frames, to: &d, readBack: true)
@@ -177,37 +218,41 @@ final class DragController {
         return d.interaction
     }
 
-    private func engineConfig(for session: DragSession) -> EngineConfig {
-        EngineConfig(settings: settings)
-    }
-
     // MARK: End
 
     private func end(at p: Point) {
         guard let d = drag else { return }
         drag = nil
+        stopTimer()
         overlay.hide()
-        guard settings.collisionsEnabled, let interaction = d.interaction else { return }
+        guard settings.collisionsEnabled else { return }
 
         // Let the window server finish its own move before we adjust anything.
-        dropping = (d, interaction, p)
+        dropping = (d, p)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             MainActor.assumeIsolated { self?.finishDrop() }
         }
     }
 
-    private var dropping: (Drag, Interaction, Point)?
-
     private func finishDrop() {
         guard let drop = dropping else { return }
         dropping = nil
         var d = drop.0
-        finish(&d, interaction: drop.1, at: drop.2)
+        let p = drop.1
+        // Quick flicks can end before any tick saw the window move, so the
+        // interaction is worked out again from the final frame.
+        guard let current = liveFrame(d), let interaction = lockedInteraction(&d, current: current) else {
+            restore(&d)
+            enhancedUI.resumeAll()
+            return
+        }
+        finish(&d, interaction: interaction, current: current, at: p)
     }
 
-    private func finish(_ d: inout Drag, interaction: Interaction, at p: Point) {
-        guard let current = d.element.frame, d.screen.contains(current.center) else {
+    private func finish(_ d: inout Drag, interaction: Interaction, current: Rect, at p: Point) {
+        guard d.screen.contains(current.center) else {
             restore(&d)
+            enhancedUI.resumeAll()
             return
         }
         let id = d.session.activeID
@@ -216,12 +261,16 @@ final class DragController {
         switch currentMode() {
         case .free:
             restore(&d)
+            enhancedUI.resumeAll()
             Log.info("free drop #\(id) at \(current)")
             return
         case .swap:
             restore(&d)
             guard let t = Swapper.target(at: p, in: d.session.others),
-                  let swapped = Swapper.swap(d.session, target: t) else { return }
+                  let swapped = Swapper.swap(d.session, target: t) else {
+                enhancedUI.resumeAll()
+                return
+            }
             targets[id] = swapped.active
             targets[t] = swapped.target
             Log.info("swap #\(id) <-> #\(t)")
@@ -234,7 +283,7 @@ final class DragController {
                 dropped = snap.frame
             }
             let res = CollisionEngine.resolve(d.session, proposed: dropped, interaction: interaction,
-                                              config: engineConfig(for: d.session), memory: &d.memory, final: true)
+                                              config: EngineConfig(settings: settings), memory: &d.memory, final: true)
             if !res.active.isClose(to: current) { targets[id] = res.active }
             for (nid, f) in res.frames where !(d.applied[nid] ?? d.session.others[nid]!).isClose(to: f) {
                 targets[nid] = f
@@ -246,9 +295,12 @@ final class DragController {
         for (wid, to) in targets {
             guard let el = wid == id ? d.element : tracker.element(for: wid) else { continue }
             let from = wid == id ? current : (d.applied[wid] ?? d.session.others[wid]!)
+            enhancedUI.suspend(windowOf: el)
             animations.append((el, from, to))
         }
-        animator.animate(animations, smooth: settings.smoothAnimations)
+        animator.animate(animations, smooth: settings.smoothAnimations) { [weak self] in
+            self?.enhancedUI.resumeAll()
+        }
     }
 
     // MARK: Applying frames
@@ -259,6 +311,7 @@ final class DragController {
             let last = d.applied[id] ?? d.session.others[id]!
             guard !last.isClose(to: f) else { continue }
             guard let el = tracker.element(for: id) else { continue }
+            enhancedUI.suspend(windowOf: el)
             el.setFrame(f)
             d.applied[id] = f
             // Shrinking: check the app agreed. If it has a minimum size,
@@ -295,22 +348,6 @@ final class DragController {
         let h = NSScreen.screens.first?.frame.height ?? 0
         return Point(x: m.x, y: h - m.y)
     }
-
-    /// Frontmost normal-level window under `p`, by CoreGraphics window number.
-    static func windowUnder(_ p: Point, ownPID: Int32) -> WindowID? {
-        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]] else { return nil }
-        for info in list {
-            guard (info[kCGWindowLayer as String] as? Int) == 0,
-                  (info[kCGWindowOwnerPID as String] as? Int32) != ownPID,
-                  let b = info[kCGWindowBounds as String] as? NSDictionary,
-                  let r = CGRect(dictionaryRepresentation: b as CFDictionary),
-                  r.contains(CGPoint(x: p.x, y: p.y)),
-                  let n = info[kCGWindowNumber as String] as? NSNumber else { continue }
-            return n.uint32Value
-        }
-        return nil
-    }
 }
 
 extension DragModifier {
@@ -331,16 +368,20 @@ final class FrameAnimator {
     private var timer: Timer?
     private var items: [(AXUIElement, Rect, Rect)] = []
     private var startTime: TimeInterval = 0
+    private var completion: (@MainActor () -> Void)?
     private let duration: TimeInterval = 0.16
 
-    func animate(_ items: [(AXUIElement, Rect, Rect)], smooth: Bool) {
+    /// `completion` runs once every window has arrived (or the animation is cancelled).
+    func animate(_ items: [(AXUIElement, Rect, Rect)], smooth: Bool,
+                 completion: (@MainActor () -> Void)? = nil) {
         cancel()
-        guard !items.isEmpty else { return }
-        guard smooth else {
+        guard smooth, !items.isEmpty else {
             for (el, _, to) in items { el.setFrame(to) }
+            completion?()
             return
         }
         self.items = items
+        self.completion = completion
         startTime = ProcessInfo.processInfo.systemUptime
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.step() }
@@ -354,6 +395,13 @@ final class FrameAnimator {
         timer?.invalidate()
         timer = nil
         items = []
+        finished()
+    }
+
+    private func finished() {
+        let c = completion
+        completion = nil
+        c?()
     }
 
     private func step() {
@@ -369,6 +417,7 @@ final class FrameAnimator {
             timer?.invalidate()
             timer = nil
             items = []
+            finished()
         }
     }
 }

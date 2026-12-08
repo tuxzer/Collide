@@ -86,3 +86,47 @@ extension AXUIElement {
         )
     }
 }
+
+/// Some apps (Chrome, Electron apps, anything a screen reader has poked) run
+/// with `AXEnhancedUserInterface` on. While it's on, every frame change we
+/// make is animated by the app and arrives late or half-applied, so windows
+/// lag behind and land in the wrong place. Window managers (Rectangle, yabai,
+/// AeroSpace) switch it off while moving windows and back on afterwards.
+@MainActor
+final class EnhancedUISuspender {
+    private static let attribute = "AXEnhancedUserInterface" as CFString
+    private var suspended: [pid_t: AXUIElement] = [:]
+    private var checked: Set<pid_t> = []
+
+    /// Switch it off for `pid` (once per suspension) if the app has it on.
+    func suspend(_ pid: pid_t) {
+        guard checked.insert(pid).inserted else { return }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, Self.attribute, &value) == .success,
+              (value as? NSNumber)?.boolValue == true else { return }
+        AXUIElementSetAttributeValue(app, Self.attribute, kCFBooleanFalse)
+        suspended[pid] = app
+    }
+
+    func suspend(windowOf element: AXUIElement) {
+        var pid: pid_t = 0
+        if AXUIElementGetPid(element, &pid) == .success { suspend(pid) }
+    }
+
+    /// Put everything back the way the apps had it.
+    func resumeAll() {
+        for app in suspended.values { AXUIElementSetAttributeValue(app, Self.attribute, kCFBooleanTrue) }
+        suspended.removeAll()
+        checked.removeAll()
+    }
+
+    /// Run `body` with enhanced UI off for every window it moves.
+    static func around<T>(_ elements: [AXUIElement], _ body: () -> T) -> T {
+        let s = EnhancedUISuspender()
+        for e in elements { s.suspend(windowOf: e) }
+        defer { s.resumeAll() }
+        return body()
+    }
+}
