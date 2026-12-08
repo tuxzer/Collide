@@ -44,7 +44,7 @@ enum Grove {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                    colorSpaceName: .deviceRGB, bytesPerRow: side * 4, bitsPerPixel: 32)!
-        var rng = SystemRandomNumberGenerator()
+        var rng = SeededRandom(seed: 0xC011_1DE)  // same grain every launch
         let p = rep.bitmapData!
         for i in 0..<(side * side) {
             let light = Bool.random(using: &rng)
@@ -58,6 +58,19 @@ enum Grove {
         img.addRepresentation(rep)
         return img
     }()
+}
+
+/// Tiny deterministic generator (SplitMix64).
+struct SeededRandom: RandomNumberGenerator {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
 }
 
 extension Color {

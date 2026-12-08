@@ -1,9 +1,11 @@
 name: UI snapshots
 
-# Run by hand: builds the app, renders the settings tabs and popup, and
+# On pushes to claude/ branches: builds the app, renders the settings tabs and popup, and
 # commits the PNGs to Design/screenshots on the same branch.
 on:
   workflow_dispatch:
+  push:
+    branches: ['claude/**']
 
 permissions:
   contents: write
