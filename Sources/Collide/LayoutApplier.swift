@@ -76,9 +76,9 @@ enum LayoutApplier {
             windows = chosen + windows.filter { w in !chosen.contains { $0.id == w.id } }
         }
         let frames = LayoutMath.frames(for: preset, in: ctx.area, gap: settings.gap, edge: settings.edgePadding)
-        var moved = 0
-        for (w, f) in zip(windows, frames) {
-            if tracker.element(for: w.id)?.setFrame(f) == true { moved += 1 }
+        let targets = zip(windows, frames).compactMap { w, f in tracker.element(for: w.id).map { ($0, f) } }
+        let moved = EnhancedUISuspender.around(targets.map(\.0)) {
+            targets.filter { $0.0.setFrame($0.1) }.count
         }
         Log.info("applied \(preset.name) to \(moved) window(s) on \(ctx.name)")
         return moved
