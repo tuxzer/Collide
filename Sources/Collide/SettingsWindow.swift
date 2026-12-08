@@ -404,7 +404,7 @@ struct LayoutsTab: View {
                                 else { store.settings.hiddenFromSuggestions.insert(sel.id) }
                             }), label: "Offer in suggestions")
                         Button("Apply now") { actions.applyLayout(sel) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).fixedSize()
                             .font(.system(size: 13, weight: .semibold)).foregroundStyle(Grove.ink)
                             .padding(.horizontal, 12).frame(height: 34)
                             .background(RoundedRectangle(cornerRadius: 9).fill(.white))
