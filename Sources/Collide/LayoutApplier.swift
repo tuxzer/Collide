@@ -53,13 +53,31 @@ enum LayoutApplier {
         return ScreenContext(screen: s, area: axRect(s.visibleFrame), windows: windows)
     }
 
-    /// Places the first `preset.windowCount` windows; any extra stay put.
+    /// Window order for a layout: if the windows already sit in its slots,
+    /// keep them there (so nothing jumps around); otherwise most recently
+    /// focused first, so the window you're using gets the main slot.
+    static func slotOrder(for preset: LayoutPreset, in ctx: ScreenContext, settings: CollideSettings) -> [WindowSnapshot] {
+        let slots = LayoutMath.frames(for: preset, in: ctx.area, gap: settings.gap, edge: settings.edgePadding)
+        guard let order = SlotMatching.currentOrder(windows: ctx.windows.map(\.frame), slots: slots) else { return ctx.windows }
+        return order.map { ctx.windows[$0] }
+    }
+
+    /// Places windows into the layout's slots. `order` (window ids, slot 0
+    /// first) comes from the popup when you rearranged windows there;
+    /// otherwise `slotOrder` decides. Windows beyond the slot count stay put.
     @discardableResult
-    static func apply(_ preset: LayoutPreset, tracker: WindowTracker, settings: CollideSettings) -> Int {
+    static func apply(_ preset: LayoutPreset, order: [WindowID]? = nil, tracker: WindowTracker,
+                      settings: CollideSettings) -> Int {
         guard let ctx = context(tracker: tracker) else { return 0 }
+        var windows = slotOrder(for: preset, in: ctx, settings: settings)
+        if let order {
+            let byID = Dictionary(uniqueKeysWithValues: ctx.windows.map { ($0.id, $0) })
+            let chosen = order.compactMap { byID[$0] }
+            windows = chosen + windows.filter { w in !chosen.contains { $0.id == w.id } }
+        }
         let frames = LayoutMath.frames(for: preset, in: ctx.area, gap: settings.gap, edge: settings.edgePadding)
         var moved = 0
-        for (w, f) in zip(ctx.windows, frames) {
+        for (w, f) in zip(windows, frames) {
             if tracker.element(for: w.id)?.setFrame(f) == true { moved += 1 }
         }
         Log.info("applied \(preset.name) to \(moved) window(s) on \(ctx.name)")

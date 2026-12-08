@@ -23,11 +23,16 @@ enum Snapshots {
             let view = SettingsView(actions: actions).environmentObject(store).environmentObject(ui)
             render(view, size: NSSize(width: 1040, height: 692), to: dir.appendingPathComponent("settings-\(tab.rawValue).png"))
         }
-        let model = PopupModel(windowCount: 4, screenName: "Studio Display",
-                               appNames: ["Xcode", "Safari", "Notes", "Ghostty"],
-                               layouts: LayoutSuggester.suggestions(for: 4, from: store.settings.allLayouts),
+        let model = PopupModel(windowCount: 5, screenName: "Studio Display",
+                               windows: [PopupWindow(id: 1, app: "Xcode", title: "Collide — PopupView.swift"),
+                                         PopupWindow(id: 2, app: "Safari", title: "Apple Developer"),
+                                         PopupWindow(id: 3, app: "Notes", title: "Ideas"),
+                                         PopupWindow(id: 4, app: "Ghostty", title: "~/collide"),
+                                         PopupWindow(id: 5, app: "Safari", title: "GitHub")],
+                               layouts: LayoutSuggester.suggestions(for: 5, from: store.settings.allLayouts),
+                               currentLayoutID: nil, slotOrders: [:],
                                isSuggestion: true, accessibilityGranted: true)
-        let popup = PopupView(model: model, apply: { _ in }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
+        let popup = PopupView(model: model, apply: { _, _ in }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
             .background(Color(hex: 0xD8D3C4))
         render(popup, size: nil, to: dir.appendingPathComponent("popup.png"))
 

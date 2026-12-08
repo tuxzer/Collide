@@ -60,7 +60,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let model = makeModel()
         let view = PopupView(
             model: model,
-            apply: { [weak self] l in self?.apply(l) },
+            apply: { [weak self] l, order in self?.apply(l, order: order) },
             openLayouts: { [weak self] in self?.closePopup(); self?.openSettings?(.layouts) },
             openSettings: { [weak self] in self?.closePopup(); self?.openSettings?(nil) },
             grantAccess: { [weak self] in self?.closePopup(); AccessibilityPermission.request(); PrivacyPane.accessibility.open() },
@@ -123,13 +123,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             // Suggestions off: lead with the layout picked in Settings, then the built-ins.
             layouts = [store.selectedLayout] + LayoutLibrary.builtIn.filter { $0.id != s.selectedLayoutID }
         }
+
+        // Slot order per layout: the arrangement you already have, if any.
+        var orders: [String: [Int]] = [:]
+        var current: LayoutPreset?
+        if let ctx {
+            let frames = ctx.windows.map(\.frame)
+            for l in s.allLayouts where l.windowCount <= count {
+                let slots = LayoutMath.frames(for: l, in: ctx.area, gap: s.gap, edge: s.edgePadding)
+                if let o = SlotMatching.currentOrder(windows: frames, slots: slots) {
+                    orders[l.id] = o
+                    if current == nil || l.windowCount > current!.windowCount { current = l }
+                }
+            }
+        }
+        // Already arranged? Lead with that layout so you can swap windows in it.
+        if let current {
+            layouts = [current] + layouts.filter { $0.id != current.id }
+        }
+
         return PopupModel(windowCount: count, screenName: ctx?.name ?? NSScreen.main?.localizedName ?? "this display",
-                          appNames: ctx?.windows.map(\.appName) ?? [], layouts: layouts,
+                          windows: ctx?.windows.map { PopupWindow(id: $0.id, app: $0.appName, title: $0.title) } ?? [],
+                          layouts: layouts, currentLayoutID: current?.id, slotOrders: orders,
                           isSuggestion: isSuggestion, accessibilityGranted: AccessibilityPermission.isGranted)
     }
 
-    func apply(_ layout: LayoutPreset) {
-        LayoutApplier.apply(layout, tracker: tracker, settings: store.settings)
+    func apply(_ layout: LayoutPreset, order: [WindowID]? = nil) {
+        LayoutApplier.apply(layout, order: order, tracker: tracker, settings: store.settings)
     }
 
     /// For ⌃⌥Return: apply the top suggestion without opening anything.

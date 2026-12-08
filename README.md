@@ -54,6 +54,12 @@ and `Settings.swift` (the Codable settings model).
 - **Left click** the menu bar icon: suggestion popup. It counts the windows on
   the focused display and leads with a layout ("4 windows, try Half + three"),
   with a big preview, an Apply button and alternatives.
+- **Rearrange windows in the popup**: the preview shows your real windows in
+  the layout's slots. Drag one onto another (or click two) to swap them, for
+  example the two halves, or swap in a window from the "Not placed" row. If
+  the windows are already in a layout, the popup opens on that layout
+  ("Arranged as Halves") and a swap moves only those two windows. After
+  Apply, further swaps move the windows live.
 - **Right click**: the diagnostics menu (window lists, event logging).
 - **Settings** (popup › Settings…, or open Collide again from Finder): General
   (gap, edge padding, snapping, neighbour mode), Layouts (presets and custom

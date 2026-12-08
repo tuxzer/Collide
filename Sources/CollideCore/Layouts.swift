@@ -107,3 +107,36 @@ public enum LayoutSuggester {
         return pool.filter { $0.windowCount == n }
     }
 }
+
+/// Which window sits in which layout slot.
+public enum SlotMatching {
+    /// If the windows already sit in a layout's slots (each slot holds the
+    /// centre of exactly one window), returns window indices in slot order,
+    /// followed by the windows that aren't in any slot. Returns nil when the
+    /// windows aren't arranged in this layout yet.
+    ///
+    /// Lets the popup show the arrangement you have, so swapping two windows
+    /// only moves those two.
+    public static func currentOrder(windows: [Rect], slots: [Rect]) -> [Int]? {
+        guard !slots.isEmpty, windows.count >= slots.count else { return nil }
+        var used = Set<Int>()
+        var order: [Int] = []
+        for slot in slots {
+            let inside = windows.indices.filter { !used.contains($0) && slot.contains(windows[$0].center) }
+            guard inside.count == 1, let w = inside.first else { return nil }
+            // Must roughly fill the slot, not just be a small window inside it.
+            guard let overlap = windows[w].intersection(slot), overlap.area >= 0.6 * slot.area else { return nil }
+            used.insert(w)
+            order.append(w)
+        }
+        return order + windows.indices.filter { !used.contains($0) }
+    }
+
+    /// Swaps two positions in an order (slot or "not placed" positions alike).
+    public static func swapped(_ order: [Int], _ a: Int, _ b: Int) -> [Int] {
+        guard order.indices.contains(a), order.indices.contains(b), a != b else { return order }
+        var o = order
+        o.swapAt(a, b)
+        return o
+    }
+}
