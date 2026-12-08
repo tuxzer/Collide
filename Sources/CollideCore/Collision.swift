@@ -151,8 +151,18 @@ public enum CollisionEngine {
             }
             let minSize = session.minSize(for: id, config: config)
             let preferred = memory.sides[id] ?? preferredSide(for: r, against: active, interaction: interaction)
+            // A push must not shove this window onto one that can't get out of its way.
+            let current = frames
+            let acceptable: (Rect) -> Bool = { moved in
+                current.allSatisfy { oid, o in
+                    oid == id || !crowds(moved, o, gap: config.gap)
+                        || (!attached.contains(oid)
+                            && bestCut(of: o, by: moved, gap: config.gap,
+                                       minSize: session.minSize(for: oid, config: config)) != nil)
+                }
+            }
             if let room = makeRoom(for: r, from: active, preferred: preferred, minSize: minSize,
-                                   area: session.area, config: config) {
+                                   area: session.area, config: config, acceptable: acceptable) {
                 memory.sides[id] = room.0
                 frames[id] = room.1
                 if room.1.size == r.size { pushed.append(id) }
@@ -307,11 +317,11 @@ public enum CollisionEngine {
 
     /// Clear `b` out of `a`'s way according to the neighbour mode.
     static func makeRoom(for b: Rect, from a: Rect, preferred: Side?, minSize: Size, area: Rect,
-                         config: EngineConfig) -> (Side, Rect)? {
+                         config: EngineConfig, acceptable: (Rect) -> Bool = { _ in true }) -> (Side, Rect)? {
         let sides: [Side] = [.left, .right, .top, .bottom]
         func pushOptions() -> [(Side, Rect)] {
             sides.map { ($0, push(b, side: $0, from: a, area: area, config: config)) }
-                .filter { !crowds(a, $0.1, gap: config.gap) }
+                .filter { !crowds(a, $0.1, gap: config.gap) && acceptable($0.1) }
         }
         func bestPush() -> (Side, Rect)? {
             let opts = pushOptions()
@@ -323,9 +333,9 @@ public enum CollisionEngine {
             // Push as far as the screen allows, then cut the rest.
             let side = preferred ?? .left
             let moved = push(b, side: side, from: a, area: area, config: config)
-            guard crowds(a, moved, gap: config.gap) else { return (side, moved) }
+            guard crowds(a, moved, gap: config.gap) else { return acceptable(moved) ? (side, moved) : nil }
             let c = cut(moved, side: side, by: a, gap: config.gap)
-            if c.width >= minSize.width - 0.01 && c.height >= minSize.height - 0.01 { return (side, c) }
+            if c.width >= minSize.width - 0.01 && c.height >= minSize.height - 0.01 && acceptable(c) { return (side, c) }
             return nil
         }
 
