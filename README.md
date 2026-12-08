@@ -6,8 +6,9 @@ Smart tiling for floating windows on macOS. Windows stay free-floating, but
 they collide instead of overlapping: drag or resize one and its neighbours make
 room, keeping a consistent gap and loosely snapping to useful layouts.
 
-> Status: **step 1, foundation.** Collide runs in the menu bar, asks for
-> Accessibility access and tracks every window live. It doesn't move anything yet.
+> Status: **step 1, foundation, plus settings and menu bar UI.** Collide runs in
+> the menu bar, tracks every window live and can apply layouts on demand.
+> Collisions (step 2) aren't built yet.
 
 ## Roadmap
 
@@ -33,8 +34,36 @@ Sources/
     AX.swift            Typed AXUIElement wrappers, window id, setFrame
     AppObserver         One AXObserver per app, forwards notifications
     WindowTracker       AX + NSWorkspace -> WindowEvents -> WindowStore
-    MenuBarController   Status item (live window list for now)
+    MenuBarController   Status item: suggestions popup (left click), diagnostics (right click)
+    PopupView           The "suggestion first" popup in a non-activating panel
+    SettingsWindow      Grove settings: General, Layouts, Permissions, Windows, Shortcuts
+    SettingsStore       Persists CollideSettings (UserDefaults JSON), launch at login
+    LayoutApplier       Moves windows into a layout (minimal, before the engine)
+    HotKeys             Global ⌃⌥ shortcuts (Carbon, no permission needed)
+    Theme               Grove colours, grain, controls, layout previews, menu bar icon
 ```
+
+`CollideCore` also holds `Layouts.swift` (presets, layout maths, suggestions)
+and `Settings.swift` (the Codable settings model).
+
+## Settings and menu bar
+
+- **Left click** the menu bar icon: suggestion popup. It counts the windows on
+  the focused display and leads with a layout ("4 windows, try Half + three"),
+  with a big preview, an Apply button and alternatives.
+- **Right click**: the diagnostics menu (window lists, event logging).
+- **Settings** (popup › Settings…, or open Collide again from Finder): General
+  (gap, edge padding, snapping, neighbour mode), Layouts (presets and custom
+  layouts saved from your current windows), Permissions, Windows & exclusions
+  (per-app Collide / Float / Ignore, float size), Shortcuts (drag modifier).
+
+Shortcuts: ⌃⌥Space popup, ⌃⌥Return apply the suggestion, ⌃⌥1–9 apply a
+layout, ⌃⌥C toggle collisions.
+
+Wired now: layouts, suggestions, gap and edge padding when applying, per-app
+rules and float size (window classification), launch at login, shortcuts.
+Stored for the collision engine (step 2): snapping strength, neighbour mode,
+collisions on/off, smooth animations, drag modifier, popups float.
 
 The collision engine (step 2) goes in `CollideCore`, takes `WindowChange`s from
 `WindowTracker.onChange` and returns target frames, which the app applies with
@@ -90,5 +119,6 @@ or turn on "Log Window Events to Console" in the menu and read them in Console.a
 
 ## Logo
 
-`Design/logo.svg` (source) and `Design/logo-1024.png`: two rounded windows
-merging, on a pastel forest-green squircle. It's a first draft.
+`Design/logo-1024.png`: two rounded windows merging, on a pastel forest-green
+squircle. It becomes the app icon at build time. The menu bar uses a
+monochrome template version drawn in code (`MenuBarIcon` in `Theme.swift`).
