@@ -6,9 +6,9 @@ Smart tiling for floating windows on macOS. Windows stay free-floating, but
 they collide instead of overlapping: drag or resize one and its neighbours make
 room, keeping a consistent gap and loosely snapping to useful layouts.
 
-> Status: **step 1, foundation, plus settings and menu bar UI.** Collide runs in
-> the menu bar, tracks every window live and can apply layouts on demand.
-> Collisions (step 2) aren't built yet.
+> Status: **collisions are in.** Drag or resize a window and its neighbours
+> shrink, grow or move live so nothing overlaps; drops snap softly to layout
+> slots and edges. Next up: AeroSpace-style workspaces.
 
 ## Roadmap
 
@@ -29,6 +29,8 @@ Sources/
     Geometry.swift      Point / Size / Rect in AX coordinates (top-left origin)
     Window.swift        WindowID, WindowSnapshot, WindowKind (managed | ghost)
     GhostClassifier     Decides which windows never collide
+    Collision.swift     The collision engine (drag start + current frame -> neighbour frames), swap
+    Snapping.swift      Soft snapping to layout slots, screen edges and neighbours
     WindowStore         Event-sourced window list: WindowEvent in, WindowChange out
   Collide/            The macOS app (AppKit + Accessibility).
     AX.swift            Typed AXUIElement wrappers, window id, setFrame
@@ -38,7 +40,8 @@ Sources/
     PopupView           The "suggestion first" popup in a non-activating panel
     SettingsWindow      Grove settings: General, Layouts, Permissions, Windows, Shortcuts
     SettingsStore       Persists CollideSettings (UserDefaults JSON), launch at login
-    LayoutApplier       Moves windows into a layout (minimal, before the engine)
+    LayoutApplier       Moves windows into a layout
+    DragController      Mouse monitor: live collisions during drags, snap preview, drop animation
     HotKeys             Global ⌃⌥ shortcuts (Carbon, no permission needed)
     Theme               Grove colours, grain, controls, layout previews, menu bar icon
 ```
@@ -60,15 +63,35 @@ and `Settings.swift` (the Codable settings model).
 Shortcuts: ⌃⌥Space popup, ⌃⌥Return apply the suggestion, ⌃⌥1–9 apply a
 layout, ⌃⌥C toggle collisions.
 
-Wired now: layouts, suggestions, gap and edge padding when applying, per-app
-rules and float size (window classification), launch at login, shortcuts.
-Stored for the collision engine (step 2): snapping strength, neighbour mode,
-collisions on/off, smooth animations, drag modifier, popups float.
+Every setting is live: gap and edge padding, snapping strength, neighbour
+mode (shrink / push / stop at edge), collisions on/off (⌃⌥C), smooth
+animations, drag modifier, per-app rules and float size.
 
-The collision engine (step 2) goes in `CollideCore`, takes `WindowChange`s from
-`WindowTracker.onChange` and returns target frames, which the app applies with
-`AXUIElement.setFrame`. Keeping it free of macOS APIs means it can be tested
-exhaustively without a Mac in the loop.
+### How collisions work
+
+`DragController` watches the mouse. On mouse-down it records the window under
+the pointer and every managed window on that display. While the button is
+held it reads the dragged window's frame (up to ~90 times a second) and asks
+`CollisionEngine.resolve` where the neighbours should be. The engine is a pure
+function of *(frames at drag start, current dragged frame)*, so dragging back
+restores neighbours exactly and nothing drifts.
+
+- **Resize:** neighbours that shared the dragged edge follow it (shrink when
+  you grow, grow when you shrink), down to a minimum size. On drop the
+  dragged window is trimmed if a neighbour couldn't shrink further.
+- **Move:** anything the window covers, or sits closer than the gap, is cut
+  back on the side facing it (keeping the most area). A side, once picked,
+  sticks while you keep dragging so neighbours don't flicker. Windows too small
+  to cut are pushed instead. Push mode prefers moving to shrinking; stop mode
+  leaves neighbours alone and fits the dropped window into the free space.
+- **Drop:** `Snapper` settles the window into a nearby layout slot (halves,
+  half + stack, quarters, half + three-stack; shown as a green preview while
+  dragging) or pulls its edges onto nearby screen edges and neighbours, scaled
+  by the snapping slider. Then everything eases into place.
+- **⌥ drag** places freely (neighbours stay put), **⌥⇧ drag** onto a window
+  swaps the two. The modifier is configurable and can be pressed mid-drag.
+- Apps that refuse to shrink below some size are remembered, and the engine
+  pushes their windows instead next time.
 
 ### Ghost windows
 

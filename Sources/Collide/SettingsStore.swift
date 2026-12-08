@@ -3,10 +3,9 @@ import Combine
 import CollideCore
 import ServiceManagement
 
-/// Owns the persisted `CollideSettings` and applies the parts that already
-/// have an effect (launch at login, per-app rules, float size). Values the
-/// collision engine will use (gap, snapping, neighbour mode, drag modifier)
-/// are stored now and read by the engine when it lands.
+/// Owns the persisted `CollideSettings`. Launch at login, per-app rules and
+/// the float size are applied here; the drag controller reads gap, edge
+/// padding, snapping, neighbour mode and drag modifier live on every drag.
 @MainActor
 final class SettingsStore: ObservableObject {
     private static let key = "CollideSettings.v1"

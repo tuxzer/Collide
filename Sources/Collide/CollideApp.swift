@@ -20,6 +20,7 @@ enum CollideApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let tracker = WindowTracker()
     let store = SettingsStore()
+    private lazy var drags = DragController(tracker: tracker, store: store)
     private var menuBar: MenuBarController?
     private var settingsWindow: SettingsWindowController?
     private var permissionPoll: Timer?
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if AccessibilityPermission.isGranted {
             tracker.start()
+            drags.start()
         } else {
             AccessibilityPermission.request()
             // Start as soon as the user flips the switch; no relaunch needed.
@@ -86,10 +88,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard AccessibilityPermission.isGranted else { return }
         permissionPoll?.invalidate(); permissionPoll = nil
         tracker.start()
+        drags.start()
         menuBar?.refresh()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        drags.stop()
         tracker.stop()
         HotKeys.shared.unregisterAll()
     }
