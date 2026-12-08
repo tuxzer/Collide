@@ -161,7 +161,8 @@ struct NavButton: View {
             HStack(spacing: 10) {
                 NavIcon(tab: tab).frame(width: 18, height: 18)
                 Text(tab.title).font(.system(size: 14, weight: .medium))
-                Spacer()
+                    .lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
             }
             .foregroundStyle(isOn ? Grove.ink : Grove.inkSoft)
             .padding(.horizontal, 12).frame(height: 40)
@@ -250,7 +251,8 @@ struct SliderRow: View {
                 Spacer()
                 ValuePill(text: valueText)
             }
-            Slider(value: $value, in: range, step: step).tint(Grove.accent).controlSize(.regular)
+            // No `step:` on purpose: on macOS it draws a tick mark per step.
+            Slider(value: Binding(get: { value }, set: { value = ($0 / step).rounded() * step }), in: range).tint(Grove.accent).controlSize(.regular)
                 .accessibilityLabel(title)
         }
     }
@@ -393,8 +395,8 @@ struct LayoutsTab: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     HStack {
-                        Text("Offer in menu bar suggestions").font(.system(size: 14))
-                        Spacer()
+                        Text("Offer in menu bar suggestions").font(.system(size: 14)).fixedSize()
+                        Spacer(minLength: 8)
                         GroveToggle(isOn: Binding(
                             get: { !store.settings.hiddenFromSuggestions.contains(sel.id) },
                             set: { on in
