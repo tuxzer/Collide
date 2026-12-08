@@ -118,7 +118,7 @@ struct LayoutEditorView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     if let captureCurrent {
-                        TemplateChip(title: "Current windows", cells: nil) {
+                        TemplateChip(title: "On screen", cells: nil) {
                             if let c = captureCurrent(), !c.isEmpty { change(c) } else { captureFailed = true }
                         }
                     }
@@ -190,11 +190,12 @@ struct LayoutEditorView: View {
         HStack(spacing: 8) {
             if let i = selected, cells.indices.contains(i) {
                 Text("Slot \(i + 1)").font(.system(size: 13, weight: .semibold)).frame(width: 52, alignment: .leading)
-                ToolButton(title: "Split side by side", symbol: "rectangle.split.2x1",
+                // Split this slot in two.
+                ToolButton(title: "Side by side", symbol: "rectangle.split.2x1",
                            enabled: LayoutEditing.split(cells, at: i, axis: .vertical) != cells) {
                     change(LayoutEditing.split(cells, at: i, axis: .vertical))
                 }
-                ToolButton(title: "Split top and bottom", symbol: "rectangle.split.1x2",
+                ToolButton(title: "Stacked", symbol: "rectangle.split.1x2",
                            enabled: LayoutEditing.split(cells, at: i, axis: .horizontal) != cells) {
                     change(LayoutEditing.split(cells, at: i, axis: .horizontal))
                 }
@@ -267,7 +268,7 @@ private struct ToolButton: View {
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.system(size: 12, weight: .semibold))
+            Label(title, systemImage: symbol).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
                 .foregroundStyle(enabled ? Grove.ink : Grove.muted.opacity(0.5))
                 .padding(.horizontal, 10).frame(height: 30)
                 .background(RoundedRectangle(cornerRadius: 8).fill(.white))
