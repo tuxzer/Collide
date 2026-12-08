@@ -36,6 +36,20 @@ enum Snapshots {
             .background(Color(hex: 0xD8D3C4))
         render(popup, size: nil, to: dir.appendingPathComponent("popup.png"))
 
+        // One window: the single-window layouts are suggested.
+        let single = PopupModel(windowCount: 1, screenName: "Studio Display",
+                                windows: [PopupWindow(id: 1, app: "Safari", title: "Apple Developer")],
+                                layouts: LayoutSuggester.suggestions(for: 1, from: store.settings.allLayouts),
+                                currentLayoutID: nil, slotOrders: [:], isSuggestion: true, accessibilityGranted: true)
+        let singlePopup = PopupView(model: single, apply: { _, _ in }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
+            .background(Color(hex: 0xD8D3C4))
+        render(singlePopup, size: nil, to: dir.appendingPathComponent("popup-single-window.png"))
+
+        let draft = LayoutDraft(preset: LayoutLibrary.codeDocs, isNew: false)
+        let editor = LayoutEditorView(draft: draft, templates: store.settings.allLayouts, captureCurrent: { nil },
+                                      save: { _ in }, delete: {}, cancel: {})
+        render(editor, size: nil, to: dir.appendingPathComponent("layout-editor.png"))
+
         let icon = NSImage(size: NSSize(width: 72, height: 64))
         icon.lockFocus()
         MenuBarIcon.image.draw(in: NSRect(x: 0, y: 0, width: 72, height: 64))

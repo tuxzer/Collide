@@ -58,13 +58,31 @@ final class SettingsStore: ObservableObject {
         settings.layout(id: settings.selectedLayoutID) ?? LayoutLibrary.halfStack
     }
 
-    func addCustomLayout(cells: [UnitRect]) {
+    /// A fresh custom layout (not saved yet) for the editor.
+    func newDraft(cells: [UnitRect] = LayoutLibrary.halves.cells, name: String? = nil) -> LayoutDraft {
         var n = settings.customLayouts.count + 1
         while settings.customLayouts.contains(where: { $0.name == "Custom \(n)" }) { n += 1 }
-        let preset = LayoutPreset(id: "custom-\(UUID().uuidString.prefix(8))", name: "Custom \(n)",
+        let preset = LayoutPreset(id: "custom-\(UUID().uuidString.prefix(8))", name: name ?? "Custom \(n)",
                                   cells: cells, isCustom: true)
-        settings.customLayouts.append(preset)
-        settings.selectedLayoutID = preset.id
+        return LayoutDraft(preset: preset, isNew: true)
+    }
+
+    /// Adds a custom layout, or replaces the one with the same id.
+    func saveCustomLayout(_ preset: LayoutPreset) {
+        var p = preset
+        p.isCustom = true
+        if let i = settings.customLayouts.firstIndex(where: { $0.id == p.id }) {
+            settings.customLayouts[i] = p
+        } else {
+            settings.customLayouts.append(p)
+        }
+        settings.selectedLayoutID = p.id
+    }
+
+    func renameCustomLayout(id: String, to name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, let i = settings.customLayouts.firstIndex(where: { $0.id == id }) else { return }
+        settings.customLayouts[i].name = n
     }
 
     func deleteCustomLayout(id: String) {

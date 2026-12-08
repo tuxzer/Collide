@@ -31,4 +31,20 @@ final class SlotMatchingTests: XCTestCase {
         XCTAssertEqual(SlotMatching.swapped([0, 1, 2], 0, 2), [2, 1, 0])
         XCTAssertEqual(SlotMatching.swapped([0, 1], 0, 5), [0, 1])
     }
+
+    func testDetectsSingleWindowLayouts() {
+        let all = CollideSettings().allLayouts
+        let maxSlot = LayoutMath.frames(for: LayoutLibrary.maximised, in: screen, gap: 10, edge: 8)[0]
+        let centreSlot = LayoutMath.frames(for: LayoutLibrary.centred, in: screen, gap: 10, edge: 8)[0]
+        XCTAssertEqual(SlotMatching.current(windows: [maxSlot], layouts: all, area: screen, gap: 10, edge: 8).current?.id, "max")
+        XCTAssertEqual(SlotMatching.current(windows: [centreSlot.insetBy(3)], layouts: all, area: screen, gap: 10, edge: 8).current?.id, "centre")
+        let tiny = Rect(x: 10, y: 10, width: 120, height: 80)
+        XCTAssertNil(SlotMatching.current(windows: [tiny], layouts: all, area: screen, gap: 10, edge: 8).current)
+    }
+
+    func testPrefersLayoutUsingMoreWindows() {
+        let all = CollideSettings().allLayouts
+        let halves = LayoutMath.frames(for: LayoutLibrary.halves, in: screen, gap: 10, edge: 8)
+        XCTAssertEqual(SlotMatching.current(windows: halves, layouts: all, area: screen, gap: 10, edge: 8).current?.id, "halves")
+    }
 }

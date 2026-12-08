@@ -347,6 +347,19 @@ struct LayoutsTab: View {
     var actions: AppActions
     @EnvironmentObject var store: SettingsStore
     @State private var captureFailed = false
+    @State private var editing: LayoutDraft?
+    @State private var renaming: LayoutPreset?
+    @State private var newName = ""
+
+    private func edit(_ l: LayoutPreset) {
+        editing = l.isCustom ? LayoutDraft(preset: l, isNew: false)
+                             : store.newDraft(cells: l.cells, name: "\(l.name) copy")
+    }
+
+    private func startRename(_ l: LayoutPreset) {
+        newName = l.name
+        renaming = l
+    }
 
     var body: some View {
         let layouts = store.settings.allLayouts
@@ -355,16 +368,25 @@ struct LayoutsTab: View {
             HStack(alignment: .top) {
                 TabHeader(title: "Layouts", subtitle: "Shapes windows gently settle into. Drag freely, Collide nudges.")
                 Spacer()
-                Button {
-                    if let cells = actions.captureCurrentLayout() { store.addCustomLayout(cells: cells) }
-                    else { captureFailed = true }
-                } label: {
-                    Text("New from current windows").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 14).frame(height: 36)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Grove.accentDeep))
+                HStack(spacing: 8) {
+                    Button {
+                        if let cells = actions.captureCurrentLayout(), !cells.isEmpty { editing = store.newDraft(cells: cells) }
+                        else { captureFailed = true }
+                    } label: {
+                        Text("From current windows").font(.system(size: 13, weight: .semibold)).foregroundStyle(Grove.ink)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(.white))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0xD0DBD3)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Opens the editor with how windows are arranged on this display right now.")
+                    Button { editing = store.newDraft() } label: {
+                        Text("New layout").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Grove.accentDeep))
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .help("Saves how windows are arranged on this display right now as a custom layout.")
                 .alert("No windows to capture", isPresented: $captureFailed) {
                     Button("OK", role: .cancel) {}
                 } message: {
@@ -380,7 +402,13 @@ struct LayoutsTab: View {
                     .contextMenu {
                         Button("Apply Now") { actions.applyLayout(l) }
                         if l.isCustom {
+                            Button("Edit…") { edit(l) }
+                            Button("Rename…") { startRename(l) }
+                            Button("Duplicate") { editing = store.newDraft(cells: l.cells, name: "\(l.name) copy") }
+                            Divider()
                             Button("Delete Layout", role: .destructive) { store.deleteCustomLayout(id: l.id) }
+                        } else {
+                            Button("Duplicate and Edit…") { edit(l) }
                         }
                     }
                 }
@@ -389,8 +417,8 @@ struct LayoutsTab: View {
             GroveCard(padding: EdgeInsets(top: 14, leading: 18, bottom: 14, trailing: 18)) {
                 HStack(spacing: 24) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("\(sel.name) selected").font(.system(size: 14, weight: .semibold))
-                        Text("Suggested when \(sel.windowCount) windows share a display.")
+                        Text("\(sel.name) selected").font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        Text("Suggested when \(sel.windowCount) window\(sel.windowCount == 1 ? " is" : "s share") on a display.")
                             .font(.system(size: 13)).foregroundStyle(Grove.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -403,20 +431,43 @@ struct LayoutsTab: View {
                                 if on { store.settings.hiddenFromSuggestions.remove(sel.id) }
                                 else { store.settings.hiddenFromSuggestions.insert(sel.id) }
                             }), label: "Offer in suggestions")
-                        Button("Apply now") { actions.applyLayout(sel) }
-                            .buttonStyle(.plain).fixedSize()
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Grove.ink)
-                            .padding(.horizontal, 12).frame(height: 34)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(.white))
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0xD0DBD3)))
+                        SmallButton(title: sel.isCustom ? "Edit" : "Duplicate") { edit(sel) }
                             .padding(.leading, 8)
+                        SmallButton(title: "Apply now") { actions.applyLayout(sel) }
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
-            Text("Right-click a layout to apply it right away\(layouts.contains(where: \.isCustom) ? " or delete a custom one" : "").")
+            Text("Right-click a layout to apply, edit, rename or duplicate it. Built-in layouts can be duplicated and changed.")
                 .font(.system(size: 12)).foregroundStyle(Grove.muted)
         }
+        .sheet(item: $editing) { d in
+            LayoutEditorView(
+                draft: d,
+                templates: layouts,
+                captureCurrent: actions.captureCurrentLayout,
+                save: { p in store.saveCustomLayout(p); editing = nil },
+                delete: d.isNew ? nil : { store.deleteCustomLayout(id: d.preset.id); editing = nil },
+                cancel: { editing = nil })
+        }
+        .alert("Rename layout", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Name", text: $newName)
+            Button("Rename") { if let r = renaming { store.renameCustomLayout(id: r.id, to: newName) }; renaming = nil }
+            Button("Cancel", role: .cancel) { renaming = nil }
+        }
+    }
+}
+
+struct SmallButton: View {
+    var title: String
+    var action: () -> Void
+    var body: some View {
+        Button(title, action: action)
+            .buttonStyle(.plain).fixedSize()
+            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Grove.ink)
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 9).fill(.white))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0xD0DBD3)))
     }
 }
 

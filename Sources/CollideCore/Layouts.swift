@@ -47,6 +47,11 @@ public enum LayoutLibrary {
         cells: [UnitRect(0, 0, 1, 0.62), UnitRect(0, 0.62, 1.0 / 3, 0.38),
                 UnitRect(1.0 / 3, 0.62, 1.0 / 3, 0.38), UnitRect(2.0 / 3, 0.62, 1.0 / 3, 0.38)])
 
+    // One window: fill the screen, or float in the middle with room around it.
+    public static let maximised = LayoutPreset(id: "max", name: "Maximised", cells: [UnitRect(0, 0, 1, 1)])
+    public static let centred = LayoutPreset(id: "centre", name: "Centred",
+        cells: [UnitRect(0.15, 0.04, 0.7, 0.92)])
+
     // Starter custom layouts (from the settings mockup); the user can delete them.
     public static let focusSide = LayoutPreset(id: "focus", name: "Focus + side",
         cells: [UnitRect(0, 0, 0.66, 1), UnitRect(0.66, 0, 0.34, 1)], isCustom: true)
@@ -55,7 +60,8 @@ public enum LayoutLibrary {
     public static let codeDocs = LayoutPreset(id: "code", name: "Code + docs",
         cells: [UnitRect(0, 0, 0.6, 1), UnitRect(0.6, 0, 0.4, 0.6), UnitRect(0.6, 0.6, 0.4, 0.4)], isCustom: true)
 
-    public static let builtIn: [LayoutPreset] = [halves, halfStack, quarters, halfThree, wideRow]
+    // Single-window layouts go last so the ⌃⌥1…5 shortcuts keep their layouts.
+    public static let builtIn: [LayoutPreset] = [halves, halfStack, quarters, halfThree, wideRow, maximised, centred]
     public static let starterCustom: [LayoutPreset] = [focusSide, centreStage, codeDocs]
 }
 
@@ -90,19 +96,23 @@ public enum LayoutSuggester {
     ///
     /// Exact fits come first (with a preferred favourite per count), then the
     /// largest layouts that still fit (extra windows are left where they are).
+    /// A single window gets the single-window layouts; with more windows,
+    /// single-window layouts are only a last resort.
     public static func suggestions(for windowCount: Int, from layouts: [LayoutPreset],
                                    excluding hidden: Set<String> = []) -> [LayoutPreset] {
-        let pool = layouts.filter { !hidden.contains($0.id) && $0.windowCount >= 2 }
-        guard windowCount >= 2, !pool.isEmpty else { return [] }
+        let pool = layouts.filter { !hidden.contains($0.id) && $0.windowCount >= 1 }
+        guard windowCount >= 1, !pool.isEmpty else { return [] }
 
-        let favourite: [Int: String] = [2: "halves", 3: "halfstack", 4: "half3"]
+        let favourite: [Int: String] = [1: "centre", 2: "halves", 3: "halfstack", 4: "half3"]
         var exact = pool.filter { $0.windowCount == windowCount }
         if let fav = favourite[windowCount], let i = exact.firstIndex(where: { $0.id == fav }) {
             exact.insert(exact.remove(at: i), at: 0)
         }
         if !exact.isEmpty { return exact }
 
-        let best = pool.filter { $0.windowCount < windowCount }.map(\.windowCount).max()
+        let smaller = pool.filter { $0.windowCount < windowCount }
+        let multi = smaller.filter { $0.windowCount >= 2 }
+        let best = (multi.isEmpty ? smaller : multi).map(\.windowCount).max()
         guard let n = best else { return [] }
         return pool.filter { $0.windowCount == n }
     }
@@ -130,6 +140,39 @@ public enum SlotMatching {
             order.append(w)
         }
         return order + windows.indices.filter { !used.contains($0) }
+    }
+
+    /// How well windows fill their slots: mean overlap-over-union, 0…1. Picks
+    /// between layouts that both match (a maximised window also sits in the
+    /// "Centred" slot, but fits "Maximised" better).
+    public static func fit(windows: [Rect], slots: [Rect], order: [Int]) -> Double {
+        let pairs = zip(slots, order).filter { windows.indices.contains($0.1) }
+        guard !pairs.isEmpty else { return 0 }
+        let total = pairs.reduce(0.0) { sum, p in
+            let w = windows[p.1], s = p.0
+            let inter = w.intersection(s)?.area ?? 0
+            let union = w.area + s.area - inter
+            return sum + (union > 0 ? inter / union : 0)
+        }
+        return total / Double(pairs.count)
+    }
+
+    /// The layout the windows already sit in, if any: the one using the most
+    /// windows, then the closest fit. Also returns each matching layout's
+    /// slot order.
+    public static func current(windows: [Rect], layouts: [LayoutPreset], area: Rect, gap: Double, edge: Double)
+        -> (current: LayoutPreset?, orders: [String: [Int]]) {
+        var orders: [String: [Int]] = [:]
+        var best: (layout: LayoutPreset, fit: Double)?
+        for l in layouts where l.windowCount <= windows.count {
+            let slots = LayoutMath.frames(for: l, in: area, gap: gap, edge: edge)
+            guard let o = currentOrder(windows: windows, slots: slots) else { continue }
+            orders[l.id] = o
+            let f = fit(windows: windows, slots: slots, order: o)
+            if let b = best, (b.layout.windowCount, b.fit) >= (l.windowCount, f) { continue }
+            best = (l, f)
+        }
+        return (best?.layout, orders)
     }
 
     /// Swaps two positions in an order (slot or "not placed" positions alike).
