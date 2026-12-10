@@ -169,6 +169,21 @@ public enum CollisionEngine {
             }
         }
 
+        // 2b. A window that followed the dragged edge must not slide over one
+        //     that didn't (it wasn't lined up with the divider): cut that one back.
+        for a in attached.sorted() {
+            let mover = frames[a]!
+            for id in frames.keys.sorted() where !attached.contains(id) {
+                let r = frames[id]!
+                guard crowds(mover, r, gap: config.gap) else { continue }
+                let minSize = session.minSize(for: id, config: config)
+                if let c = bestCut(of: r, by: mover, gap: config.gap, minSize: minSize,
+                                   preferred: preferredSide(for: r, against: mover, interaction: interaction)) {
+                    frames[id] = c.1
+                }
+            }
+        }
+
         // 3. A pushed window may now crowd another one: that one gets cut back
         //    (only shrinking, so this can't cascade forever).
         for p in pushed {
@@ -205,46 +220,96 @@ public enum CollisionEngine {
 
     // MARK: Edge following (resize)
 
-    /// New frames for neighbours whose edge touched one of the dragged edges
-    /// at the start of the drag. Their touching edge moves to stay exactly
-    /// `gap` away, clamped so they never go below their minimum size.
+    /// New frames for windows that share the dragged edge, like a divider in
+    /// a tiling layout. Two groups move with it:
+    ///  - opposite windows: on the far side of the edge, touching it. Their
+    ///    near edge stays exactly `gap` away, so shrinking a window expands
+    ///    its neighbour and vice versa.
+    ///  - sibling windows: on the dragged window's own side, lined up with the
+    ///    edge and touching one of the opposite windows (the other half of a
+    ///    stack). Their edge moves with the dragged one, so an opposite window
+    ///    that grows never slides over them.
+    /// Both groups are found by chaining from the dragged window, so only the
+    /// windows along that divider take part. The divider stops where any of
+    /// them would go below its minimum size.
     static func followEdges(_ s: DragSession, proposed: Rect, edges: Edges, config: EngineConfig) -> [WindowID: Rect] {
-        let a0 = s.start, g = config.gap, tol = config.attachTolerance
         var out: [WindowID: Rect] = [:]
-        for (id, b) in s.others {
-            let minSize = s.minSize(for: id, config: config)
-            var r = b
-            var touched = false
-            let vOverlap = min(a0.maxY, b.maxY) - max(a0.minY, b.minY) > 1
-            let hOverlap = min(a0.maxX, b.maxX) - max(a0.minX, b.minX) > 1
+        // Each dragged edge on its own; later edges start from earlier results.
+        let dividers: [(Axis, Bool)] = [(.x, true), (.x, false), (.y, true), (.y, false)]
+        for (axis, high) in dividers {
+            let edge: Edges = axis == .x ? (high ? .right : .left) : (high ? .bottom : .top)
+            guard edges.contains(edge) else { continue }
+            let current = s.others.merging(out) { _, new in new }
+            for (id, r) in divider(s, frames: current, proposed: proposed, axis: axis, high: high, config: config) {
+                out[id] = r
+            }
+        }
+        return out
+    }
 
-            func near(_ d: Double) -> Bool { d >= -tol && d <= g + tol }
+    enum Axis { case x, y }
 
-            if edges.contains(.right), vOverlap, near(b.minX - a0.maxX) {
-                r = Rect(x: proposed.maxX + g, y: r.minY, width: r.maxX - (proposed.maxX + g), height: r.height)
-                touched = true
+    /// One divider: the dragged window's `high` (right/bottom) or low
+    /// (left/top) edge on `axis`.
+    static func divider(_ s: DragSession, frames: [WindowID: Rect], proposed: Rect, axis: Axis, high: Bool,
+                        config: EngineConfig) -> [WindowID: Rect] {
+        let g = config.gap, tol = config.attachTolerance
+        func lo(_ r: Rect) -> Double { axis == .x ? r.minX : r.minY }
+        func hi(_ r: Rect) -> Double { axis == .x ? r.maxX : r.maxY }
+        func len(_ r: Rect) -> Double { axis == .x ? r.width : r.height }
+        func minLen(_ id: WindowID) -> Double {
+            let m = s.minSize(for: id, config: config)
+            return axis == .x ? m.width : m.height
+        }
+        /// Overlap across the divider (vertical overlap for a vertical divider).
+        func across(_ a: Rect, _ b: Rect) -> Bool {
+            axis == .x ? min(a.maxY, b.maxY) - max(a.minY, b.minY) > 1
+                       : min(a.maxX, b.maxX) - max(a.minX, b.minX) > 1
+        }
+        /// `far` sits just past `near` on the dragged side of the divider.
+        func touches(_ near: Rect, _ far: Rect) -> Bool {
+            let d = high ? lo(far) - hi(near) : lo(near) - hi(far)
+            return d >= -tol && d <= g + tol && across(near, far)
+        }
+
+        // Chain out from the dragged window.
+        var same: [WindowID: Rect] = [:], opposite: [WindowID: Rect] = [:]
+        var sameRects = [s.start]
+        var grew = true
+        while grew {
+            grew = false
+            for (id, b) in frames where opposite[id] == nil && same[id] == nil {
+                if sameRects.contains(where: { touches($0, b) }) {
+                    opposite[id] = b; grew = true
+                } else if opposite.values.contains(where: { touches(b, $0) }) {
+                    same[id] = b; sameRects.append(b); grew = true
+                }
             }
-            if edges.contains(.left), vOverlap, near(a0.minX - b.maxX) {
-                r = Rect(x: r.minX, y: r.minY, width: (proposed.minX - g) - r.minX, height: r.height)
-                touched = true
-            }
-            if edges.contains(.bottom), hOverlap, near(b.minY - a0.maxY) {
-                r = Rect(x: r.minX, y: proposed.maxY + g, width: r.width, height: r.maxY - (proposed.maxY + g))
-                touched = true
-            }
-            if edges.contains(.top), hOverlap, near(a0.minY - b.maxY) {
-                r = Rect(x: r.minX, y: r.minY, width: r.width, height: (proposed.minY - g) - r.minY)
-                touched = true
-            }
-            guard touched else { continue }
-            // Clamp: keep the far edge fixed and the neighbour at least minSize.
-            if r.width < minSize.width {
-                if r.minX != b.minX { r.origin.x = b.maxX - minSize.width }
-                r.size.width = minSize.width
-            }
-            if r.height < minSize.height {
-                if r.minY != b.minY { r.origin.y = b.maxY - minSize.height }
-                r.size.height = minSize.height
+        }
+        guard !opposite.isEmpty else { return [:] }
+
+        // Where the divider can go: every window keeps its minimum size.
+        var line = high ? hi(proposed) : lo(proposed)
+        for (id, b) in same {
+            line = high ? max(line, lo(b) + minLen(id)) : min(line, hi(b) - minLen(id))
+        }
+        for (id, b) in opposite {
+            line = high ? min(line, hi(b) - g - minLen(id)) : max(line, lo(b) + g + minLen(id))
+        }
+
+        func with(_ r: Rect, lo newLo: Double, hi newHi: Double) -> Rect {
+            axis == .x ? Rect(x: newLo, y: r.minY, width: newHi - newLo, height: r.height)
+                       : Rect(x: r.minX, y: newLo, width: r.width, height: newHi - newLo)
+        }
+        var out: [WindowID: Rect] = [:]
+        for (id, b) in same {
+            out[id] = high ? with(b, lo: lo(b), hi: line) : with(b, lo: line, hi: hi(b))
+        }
+        for (id, b) in opposite {
+            var r = high ? with(b, lo: line + g, hi: hi(b)) : with(b, lo: lo(b), hi: line - g)
+            // Already below its minimum at the start: keep its far edge, stay at the minimum.
+            if len(r) < minLen(id) {
+                r = high ? with(b, lo: hi(b) - minLen(id), hi: hi(b)) : with(b, lo: lo(b), hi: lo(b) + minLen(id))
             }
             out[id] = r
         }

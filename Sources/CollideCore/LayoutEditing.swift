@@ -187,6 +187,38 @@ public enum LayoutEditing {
         return overlaps(out) ? nil : out
     }
 
+    /// The layout's cells moved to where real windows sit, so a layout you
+    /// resized by dragging windows shows (and keeps) those sizes. `frames`
+    /// holds the window in each slot, in slot order. Every inner edge goes to
+    /// the average of the window edges along it; edges that would break the
+    /// layout (overlaps, tiny slots) stay where the layout has them.
+    public static func measured(_ cells: [UnitRect], frames: [Rect], in area: Rect,
+                                gap: Double, edge pad: Double) -> [UnitRect] {
+        let inner = area.insetBy(pad)
+        guard inner.width > 0, inner.height > 0, frames.count >= cells.count else { return cells }
+        var out = cells
+        for e in edges(cells) {
+            var samples: [Double] = []
+            for (i, c) in cells.enumerated() {
+                let f = frames[i]
+                switch e.axis {
+                case .vertical:
+                    guard c.y < e.spanEnd - eps, c.maxY > e.spanStart + eps else { continue }
+                    if same(c.x, e.position) { samples.append((f.minX - gap / 2 - inner.minX) / inner.width) }
+                    if same(c.maxX, e.position) { samples.append((f.maxX + gap / 2 - inner.minX) / inner.width) }
+                case .horizontal:
+                    guard c.x < e.spanEnd - eps, c.maxX > e.spanStart + eps else { continue }
+                    if same(c.y, e.position) { samples.append((f.minY - gap / 2 - inner.minY) / inner.height) }
+                    if same(c.maxY, e.position) { samples.append((f.maxY + gap / 2 - inner.minY) / inner.height) }
+                }
+            }
+            guard !samples.isEmpty else { continue }
+            let p = round(samples.reduce(0, +) / Double(samples.count))
+            if let m = moved(out, edge: e, to: p) { out = m }
+        }
+        return out
+    }
+
     /// Where `edge` (found in `before`) ended up in `after`.
     public static func position(of edge: LayoutEdge, before: [UnitRect], after: [UnitRect]) -> Double {
         for i in before.indices where after.indices.contains(i) {

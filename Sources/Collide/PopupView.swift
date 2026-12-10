@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Combine
 import CollideCore
 
 /// Snapshot of what the popup shows, taken when it opens.
@@ -16,11 +17,20 @@ struct PopupModel {
     var slotOrders: [String: [Int]]
     var isSuggestion: Bool
     var accessibilityGranted: Bool
+    /// For layouts the windows already sit in: the slots resized to match the
+    /// windows, so sizes you set by dragging show up (and stay) here.
+    var cells: [String: [UnitRect]] = [:]
 
     /// Default slot order for a layout: what's on screen now, else focus order.
     func initialOrder(for layout: LayoutPreset) -> [Int] {
         slotOrders[layout.id] ?? Array(windows.indices)
     }
+}
+
+/// Keys the popup's panel catches before SwiftUI sees them.
+final class PopupKeys: ObservableObject {
+    /// +1 for Tab, -1 for Shift-Tab.
+    let cycle = PassthroughSubject<Int, Never>()
 }
 
 struct PopupWindow: Equatable {
@@ -33,6 +43,7 @@ struct PopupWindow: Equatable {
 /// a big preview, one Apply button, alternatives, then a short menu.
 struct PopupView: View {
     var model: PopupModel
+    var keys = PopupKeys()
     /// Layout plus window ids in slot order.
     var apply: (LayoutPreset, [WindowID]) -> Void
     var openLayouts: () -> Void
@@ -45,9 +56,27 @@ struct PopupView: View {
     /// Window indices in slot order (then the ones not placed). nil = the
     /// layout's initial order; set once you move something.
     @State private var order: [Int]?
+    /// Slot sizes you changed by dragging the gaps in the preview, per layout.
+    @State private var sizes: [String: [UnitRect]] = [:]
 
     private var selected: LayoutPreset? {
         model.layouts.first { $0.id == pickID } ?? model.layouts.first
+    }
+
+    /// The layout with the sizes shown in the preview.
+    private func sized(_ l: LayoutPreset) -> LayoutPreset {
+        var out = l
+        out.cells = sizes[l.id] ?? model.cells[l.id] ?? l.cells
+        return out
+    }
+
+    /// Tab / Shift-Tab: next or previous layout.
+    private func cycle(_ step: Int) {
+        guard model.layouts.count > 1, let sel = selected,
+              let i = model.layouts.firstIndex(where: { $0.id == sel.id }) else { return }
+        let n = model.layouts.count
+        pickID = model.layouts[((i + step) % n + n) % n].id
+        applied = false
     }
 
     var body: some View {
@@ -74,6 +103,7 @@ struct PopupView: View {
                 .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x3C321E, opacity: 0.1)))
         )
         .padding(EdgeInsets(top: 4, leading: 30, bottom: 50, trailing: 30)) // room for the shadow
+        .onReceive(keys.cycle) { cycle($0) }
     }
 
     private func ids(_ order: [Int]) -> [WindowID] {
@@ -89,20 +119,29 @@ struct PopupView: View {
         Text(model.currentLayoutID == sel.id ? "Arranged as \(sel.name)" : model.isSuggestion ? "Try \(sel.name)" : sel.name)
             .font(Grove.heading(20))
             .padding(.top, 2).padding(.bottom, 12)
-        ArrangeBoard(layout: sel, windows: model.windows,
+        ArrangeBoard(layout: sized(sel), windows: model.windows,
                      order: Binding(get: { order ?? model.initialOrder(for: sel) },
                                     set: { newOrder in
                                         order = newOrder
                                         // Once applied, swaps move the real windows right away.
-                                        if applied { apply(sel, ids(newOrder)) }
-                                    }))
+                                        if applied { apply(sized(sel), ids(newOrder)) }
+                                    }),
+                     resized: { cells in
+                         // Resizing in the preview resizes the real windows.
+                         sizes[sel.id] = cells
+                         var l = sel
+                         l.cells = cells
+                         apply(l, ids(order ?? model.initialOrder(for: sel)))
+                         applied = true
+                     })
+            .id(sel.id)
             .animation(.easeOut(duration: 0.18), value: sel.id)
         Button {
-            apply(sel, ids(order ?? model.initialOrder(for: sel)))
+            apply(sized(sel), ids(order ?? model.initialOrder(for: sel)))
             applied = true
         } label: {
             HStack(spacing: 10) {
-                Text(applied ? "Applied. Swaps now move windows live" : model.currentLayoutID == sel.id && order != nil ? "Rearrange windows" : "Apply \(sel.name)")
+                Text(applied ? "Applied" : model.currentLayoutID == sel.id && (order != nil || sizes[sel.id] != nil) ? "Rearrange windows" : "Apply \(sel.name)")
                     .font(.system(size: 14, weight: .semibold))
                 HStack(spacing: 3) { KeyCap(text: "⌃", dark: true); KeyCap(text: "⌥", dark: true); KeyCap(text: "↩", dark: true) }
             }
@@ -117,15 +156,30 @@ struct PopupView: View {
 
         if model.layouts.count > 1 {
             let n = min(model.windowCount, sel.windowCount)
-            Text("ALSO FITS \(n) WINDOW\(n == 1 ? "" : "S")")
-                .font(.system(size: 11, weight: .semibold)).kerning(0.6).foregroundStyle(Grove.paperMuted)
-                .padding(.top, 16).padding(.bottom, 6).padding(.horizontal, 2)
-            HStack(spacing: 6) {
-                ForEach(model.layouts.prefix(3)) { l in
-                    AltTile(layout: l, isOn: l.id == sel.id) {
-                        // Keep a rearranged order when switching layouts, unless it was just the default.
-                        pickID = l.id; applied = false
+            HStack {
+                Text("ALSO FITS \(n) WINDOW\(n == 1 ? "" : "S")")
+                    .font(.system(size: 11, weight: .semibold)).kerning(0.6).foregroundStyle(Grove.paperMuted)
+                Spacer()
+                HStack(spacing: 4) {
+                    KeyCap(text: "⇥")
+                    Text("next layout").font(.system(size: 11)).foregroundStyle(Grove.paperMuted)
+                }
+            }
+            .padding(.top, 16).padding(.bottom, 6).padding(.horizontal, 2)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.layouts) { l in
+                            AltTile(layout: l, isOn: l.id == sel.id) {
+                                // Keep a rearranged order when switching layouts, unless it was just the default.
+                                pickID = l.id; applied = false
+                            }
+                            .id(l.id)
+                        }
                     }
+                }
+                .onChange(of: sel.id) { id in
+                    withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(id, anchor: .center) }
                 }
             }
         }
@@ -158,16 +212,25 @@ struct ArrangeBoard: View {
     var layout: LayoutPreset
     var windows: [PopupWindow]
     @Binding var order: [Int]
+    /// Called with the new slot sizes when you let go of a gap you dragged.
+    var resized: ([UnitRect]) -> Void = { _ in }
 
     @State private var selected: Int?      // position in `order`
     @State private var dragging: Int?      // slot index
     @State private var dragOffset: CGSize = .zero
+    /// Cells while a gap is being dragged (nil otherwise), and the drag itself.
+    @State private var liveCells: [UnitRect]?
+    @State private var resize: (edge: LayoutEdge, start: [UnitRect])?
+    @State private var resizePosition: Double = 0
+
+    private var cells: [UnitRect] { liveCells ?? layout.cells }
+    private var inner: CGRect { CGRect(origin: .zero, size: size).insetBy(dx: 8, dy: 8) }
 
     private let size = CGSize(width: 348, height: 210)
     private var slotCount: Int { min(layout.windowCount, order.count) }
 
     private var slotFrames: [CGRect] {
-        LayoutMath.frames(for: layout.cells, in: Rect(x: 0, y: 0, width: size.width, height: size.height), gap: 8, edge: 8)
+        LayoutMath.frames(for: cells, in: Rect(x: 0, y: 0, width: size.width, height: size.height), gap: 8, edge: 8)
             .map { CGRect(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
     }
 
@@ -206,7 +269,7 @@ struct ArrangeBoard: View {
                 }
             }
             if order.count > 1 {
-                Text(selected == nil ? "Drag a window onto another to swap them, or click two windows."
+                Text(selected == nil ? "Drag windows onto each other to swap, or drag the gaps to resize."
                                      : "Now click where it should go.")
                     .font(.system(size: 11)).foregroundStyle(Grove.paperMuted)
             }
@@ -245,6 +308,31 @@ struct ArrangeBoard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(w.app), \(w.title), slot \(i + 1)")
                     .accessibilityAddTraits(.isButton)
+            }
+            // Gaps between slots: drag to resize the windows on both sides.
+            let edges = LayoutEditing.edges(resize?.start ?? cells)
+            ForEach(Array(edges.enumerated()), id: \.offset) { _, e in
+                let isDragged = resize?.edge == e
+                EdgeHandle(edge: e, position: isDragged ? resizePosition : e.position, inner: inner, active: isDragged)
+                    .zIndex(2)
+                    .gesture(
+                        DragGesture(minimumDistance: 1)
+                            .onChanged { v in
+                                if resize == nil { resize = (e, cells) }
+                                guard let r = resize else { return }
+                                let delta = r.edge.axis == .vertical ? v.translation.width / inner.width
+                                                                     : v.translation.height / inner.height
+                                let moved = LayoutEditing.move(r.start, edge: r.edge, to: r.edge.position + delta)
+                                liveCells = moved
+                                resizePosition = LayoutEditing.position(of: r.edge, before: r.start, after: moved)
+                            }
+                            .onEnded { _ in
+                                let done = liveCells
+                                resize = nil
+                                if let done, done != layout.cells { resized(done) }
+                                liveCells = nil
+                            }
+                    )
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
