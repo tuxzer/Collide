@@ -62,7 +62,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let view = PopupView(
             model: model,
             keys: popupKeys,
-            apply: { [weak self] l, order in self?.apply(l, order: order) },
+            apply: { [weak self] l, order in (self?.apply(l, order: order) ?? 0) > 0 },
             openLayouts: { [weak self] in self?.closePopup(); self?.openSettings?(.layouts) },
             openSettings: { [weak self] in self?.closePopup(); self?.openSettings?(nil) },
             grantAccess: { [weak self] in self?.closePopup(); AccessibilityPermission.request(); PrivacyPane.accessibility.open() },
@@ -160,7 +160,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                           cells: cells)
     }
 
-    func apply(_ layout: LayoutPreset, order: [WindowID]? = nil) {
+    @discardableResult
+    func apply(_ layout: LayoutPreset, order: [WindowID]? = nil) -> Int {
         LayoutApplier.apply(layout, order: order, tracker: tracker, settings: store.settings)
     }
 
