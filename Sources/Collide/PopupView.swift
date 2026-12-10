@@ -31,6 +31,8 @@ struct PopupModel {
 final class PopupKeys: ObservableObject {
     /// +1 for Tab, -1 for Shift-Tab.
     let cycle = PassthroughSubject<Int, Never>()
+    /// ⌃⌥Return while the popup is open: apply what it shows.
+    let apply = PassthroughSubject<Void, Never>()
 }
 
 struct PopupWindow: Equatable {
@@ -75,8 +77,22 @@ struct PopupView: View {
         guard model.layouts.count > 1, let sel = selected,
               let i = model.layouts.firstIndex(where: { $0.id == sel.id }) else { return }
         let n = model.layouts.count
-        pickID = model.layouts[((i + step) % n + n) % n].id
+        pick(model.layouts[((i + step) % n + n) % n].id)
+    }
+
+    /// Switch layouts. Whatever you changed on the one you leave (window
+    /// order, sizes) is dropped, so coming back starts fresh.
+    private func pick(_ id: String) {
+        guard let sel = selected, id != sel.id else { return }
+        sizes[sel.id] = nil
+        order = nil
         applied = false
+        pickID = id
+    }
+
+    private func applySelected() {
+        guard model.accessibilityGranted, let sel = selected else { return }
+        applied = apply(sized(sel), ids(order ?? model.initialOrder(for: sel)))
     }
 
     var body: some View {
@@ -88,10 +104,13 @@ struct PopupView: View {
             } else {
                 empty
             }
-            Rectangle().fill(Grove.paperDivider).frame(height: 1).padding(.top, 12).padding(.bottom, 6)
-            MenuRow(title: "All layouts…", shortcut: "⌃⌥ Space", action: openLayouts)
-            MenuRow(title: "Settings…", shortcut: "⌘ ,", action: openSettings)
-            MenuRow(title: "Quit Collide", shortcut: "⌘ Q", action: quit)
+            Rectangle().fill(Grove.paperDivider).frame(height: 1).padding(.top, 14).padding(.bottom, 8)
+            HStack(spacing: 4) {
+                Spacer()
+                IconButton(symbol: "square.grid.2x2", help: "All layouts", action: openLayouts)
+                IconButton(symbol: "gearshape", help: "Settings (⌘,)", action: openSettings)
+                IconButton(symbol: "power", help: "Quit Collide (⌘Q)", action: quit)
+            }
         }
         .padding(16)
         .frame(width: 380)
@@ -104,6 +123,7 @@ struct PopupView: View {
         )
         .padding(EdgeInsets(top: 4, leading: 30, bottom: 50, trailing: 30)) // room for the shadow
         .onReceive(keys.cycle) { cycle($0) }
+        .onReceive(keys.apply) { applySelected() }
     }
 
     private func ids(_ order: [Int]) -> [WindowID] {
@@ -135,9 +155,7 @@ struct PopupView: View {
                      })
             .id(sel.id)
             .animation(.easeOut(duration: 0.18), value: sel.id)
-        Button {
-            applied = apply(sized(sel), ids(order ?? model.initialOrder(for: sel)))
-        } label: {
+        Button(action: applySelected) {
             // "Applied" only once the windows really moved into this layout.
             Text(applied ? "Applied" : "Apply")
                 .font(.system(size: 14, weight: .semibold))
@@ -164,16 +182,16 @@ struct PopupView: View {
             .padding(.top, 16).padding(.bottom, 6).padding(.horizontal, 2)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         ForEach(model.layouts) { l in
-                            AltTile(layout: l, isOn: l.id == sel.id) {
-                                // Keep a rearranged order when switching layouts, unless it was just the default.
-                                pickID = l.id; applied = false
-                            }
-                            .id(l.id)
+                            AltTile(layout: l, isOn: l.id == sel.id) { pick(l.id) }
+                                .id(l.id)
                         }
                     }
+                    // Room for the selection ring, so the scroll view never clips it.
+                    .padding(4)
                 }
+                .padding(.horizontal, -4)
                 .onChange(of: sel.id) { id in
                     withAnimation(.easeOut(duration: 0.18)) { proxy.scrollTo(id, anchor: .center) }
                 }
@@ -360,44 +378,48 @@ struct AltTile: View {
     var layout: LayoutPreset
     var isOn: Bool
     var action: () -> Void
+    @State private var hover = false
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: 5) {
                 LayoutPreview(cells: layout.cells, gap: 3, mainColor: isOn ? Grove.mainCellOn : Grove.mainCellOff, cellRadius: 3)
-                    .frame(width: 94, height: 58)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Grove.paperTile))
-                Text(layout.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: 0x33403A))
+                    .frame(width: 92, height: 58)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Grove.paperTile))
+                    .overlay(RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(isOn ? Grove.accentDeep : hover ? Grove.mainCellOff : .clear, lineWidth: isOn ? 2 : 1))
+                Text(layout.name).font(.system(size: 11, weight: isOn ? .semibold : .medium))
+                    .foregroundStyle(isOn ? Grove.accentDeep : Grove.paperMuted)
                     .lineLimit(1)
             }
-            .padding(6)
-            .background(RoundedRectangle(cornerRadius: 10).fill(isOn ? Color.white : .clear))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(isOn ? Grove.accentDeep : .clear, lineWidth: 1.5))
+            .frame(width: 92)
             .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.15), value: isOn)
         }
         .buttonStyle(.plain)
+        .onHover { hover = $0 }
         .accessibilityLabel(layout.name)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
-struct MenuRow: View {
-    var title: String
-    var shortcut: String
+/// A small icon in the popup's bottom row.
+struct IconButton: View {
+    var symbol: String
+    var help: String
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack {
-                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Color(hex: 0x26322B))
-                Spacer()
-                Text(shortcut).font(.system(size: 13)).foregroundStyle(Grove.paperMuted)
-            }
-            .padding(.horizontal, 10).frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 8).fill(hover ? Grove.paperHover : .clear))
-            .contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+                .foregroundStyle(hover ? Grove.paperInk : Grove.paperMuted)
+                .frame(width: 32, height: 28)
+                .background(RoundedRectangle(cornerRadius: 7).fill(hover ? Grove.paperHover : .clear))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 

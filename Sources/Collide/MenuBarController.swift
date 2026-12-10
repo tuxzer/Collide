@@ -34,8 +34,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                                                name: NSWindow.didResignKeyNotification, object: panel)
     }
 
+    /// Runs on every window change (many per second while dragging), so it
+    /// only touches the button when the state actually flips.
     func refresh() {
-        item.button?.appearsDisabled = !AccessibilityPermission.isGranted || !store.settings.collisionsEnabled
+        let disabled = !store.settings.collisionsEnabled || !AccessibilityPermission.isGranted
+        if item.button?.appearsDisabled != disabled { item.button?.appearsDisabled = disabled }
     }
 
     @objc private func clicked(_ sender: NSStatusBarButton) {
@@ -143,14 +146,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             layouts = [current] + layouts.filter { $0.id != current.id }
         }
 
-        // Layouts the windows sit in, at the sizes they really have.
+        // The layout the windows sit in, at the sizes they really have. Only
+        // that one: other layouts can loosely match too (Centred around a
+        // maximised window), and measuring them would turn them into copies
+        // of what's already on screen, so Apply would seem to pick the wrong one.
         var cells: [String: [UnitRect]] = [:]
-        if let ctx {
-            for l in s.allLayouts {
-                guard let o = orders[l.id] else { continue }
-                let frames = o.prefix(l.windowCount).map { ctx.windows[$0].frame }
-                cells[l.id] = LayoutEditing.measured(l.cells, frames: frames, in: ctx.area, gap: s.gap, edge: s.edgePadding)
-            }
+        if let ctx, let current, let o = orders[current.id] {
+            let frames = o.prefix(current.windowCount).map { ctx.windows[$0].frame }
+            cells[current.id] = LayoutEditing.measured(current.cells, frames: frames, in: ctx.area,
+                                                       gap: s.gap, edge: s.edgePadding)
         }
 
         return PopupModel(windowCount: count, screenName: ctx?.name ?? NSScreen.main?.localizedName ?? "this display",
@@ -165,8 +169,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         LayoutApplier.apply(layout, order: order, tracker: tracker, settings: store.settings)
     }
 
-    /// For ⌃⌥Return: apply the top suggestion without opening anything.
+    /// For ⌃⌥Return: with the popup open, apply what it shows (the layout you
+    /// picked, at the sizes you set); otherwise the top suggestion.
     func applySuggested() {
+        if isPopupOpen { popupKeys.apply.send(); return }
         guard AccessibilityPermission.isGranted, let ctx = LayoutApplier.context(tracker: tracker) else { return }
         let s = store.settings
         let best = LayoutSuggester.suggestions(for: ctx.windows.count, from: s.allLayouts,
