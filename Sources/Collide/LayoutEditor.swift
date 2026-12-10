@@ -227,7 +227,7 @@ struct LayoutEditorView: View {
 }
 
 /// A thin grabbable bar over an edge of a slot.
-private struct EdgeHandle: View {
+struct EdgeHandle: View {
     var edge: LayoutEdge
     var position: Double
     var inner: CGRect

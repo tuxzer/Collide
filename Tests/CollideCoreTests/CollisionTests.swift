@@ -85,6 +85,92 @@ final class CollisionTests: XCTestCase {
         XCTAssertEqual(r.frames[4], s.others[4])
     }
 
+    func testResizeMovesTheDividerForTheWholeColumn() {
+        // Two stacked windows on the left, one tall window on the right.
+        // Narrowing the top-left one widens the right window, so the
+        // bottom-left one has to follow the divider or it would be covered.
+        let tl = Rect(x: 0, y: 0, width: 795, height: 495)
+        let s = session(tl, [2: Rect(x: 805, y: 0, width: 795, height: 1000),
+                             3: Rect(x: 0, y: 505, width: 795, height: 495)])
+        let r = resolve(s, Rect(x: 0, y: 0, width: 600, height: 495))
+        XCTAssertEqual(r.frames[2], Rect(x: 610, y: 0, width: 990, height: 1000))
+        XCTAssertEqual(r.frames[3], Rect(x: 0, y: 505, width: 600, height: 495))
+        assertNoOverlap(r)
+
+        // And back the other way.
+        let wider = resolve(s, Rect(x: 0, y: 0, width: 1000, height: 495))
+        XCTAssertEqual(wider.frames[2], Rect(x: 1010, y: 0, width: 590, height: 1000))
+        XCTAssertEqual(wider.frames[3], Rect(x: 0, y: 505, width: 1000, height: 495))
+        assertNoOverlap(wider)
+    }
+
+    func testResizingTheRightWindowsLeftEdgeMovesBothLeftWindows() {
+        let right = Rect(x: 805, y: 0, width: 795, height: 1000)
+        let s = session(right, [2: Rect(x: 0, y: 0, width: 795, height: 495),
+                                3: Rect(x: 0, y: 505, width: 795, height: 495)])
+        let r = resolve(s, Rect(x: 500, y: 0, width: 1100, height: 1000))
+        XCTAssertEqual(r.frames[2], Rect(x: 0, y: 0, width: 490, height: 495))
+        XCTAssertEqual(r.frames[3], Rect(x: 0, y: 505, width: 490, height: 495))
+        assertNoOverlap(r)
+    }
+
+    func testDividerStopsWhereASiblingReachesItsMinimum() {
+        let tl = Rect(x: 0, y: 0, width: 795, height: 495)
+        let s = session(tl, [2: Rect(x: 805, y: 0, width: 795, height: 1000),
+                             3: Rect(x: 0, y: 505, width: 795, height: 495)])
+        let r = resolve(s, Rect(x: 0, y: 0, width: 300, height: 495))
+        XCTAssertEqual(r.frames[3], Rect(x: 0, y: 505, width: 300, height: 495))
+        let tiny = resolve(s, Rect(x: 0, y: 0, width: 100, height: 495))
+        // The bottom-left window stops at its 200 px minimum; so does the divider.
+        XCTAssertEqual(tiny.frames[3], Rect(x: 0, y: 505, width: 200, height: 495))
+        XCTAssertEqual(tiny.frames[2]?.minX, 210)
+        assertNoOverlap(tiny)
+    }
+
+    func testAFollowingWindowNeverSlidesOverAnUnalignedOne() {
+        // The bottom-left window stops short of the divider, so it isn't part
+        // of it; it still gets cut back when the right window grows into it.
+        let tl = Rect(x: 0, y: 0, width: 795, height: 495)
+        let s = session(tl, [2: Rect(x: 805, y: 0, width: 795, height: 1000),
+                             3: Rect(x: 0, y: 505, width: 700, height: 495)])
+        let r = resolve(s, Rect(x: 0, y: 0, width: 500, height: 495))
+        XCTAssertEqual(r.frames[2]?.minX, 510)
+        XCTAssertEqual(r.frames[3]?.maxX, 500)
+        assertNoOverlap(r)
+    }
+
+    func testRandomResizesNeverOverlap() {
+        // Half + stack and stack + half, resized from every edge at random.
+        var rng = SystemRandomNumberGenerator()
+        let layouts: [[WindowID: Rect]] = [
+            [1: Rect(x: 0, y: 0, width: 795, height: 495), 2: Rect(x: 805, y: 0, width: 795, height: 1000),
+             3: Rect(x: 0, y: 505, width: 795, height: 495)],
+            [1: Rect(x: 0, y: 0, width: 795, height: 1000), 2: Rect(x: 805, y: 0, width: 795, height: 495),
+             3: Rect(x: 805, y: 505, width: 795, height: 495)],
+        ]
+        for _ in 0..<400 {
+            var all = layouts.randomElement(using: &rng)!
+            let id = WindowID(Int.random(in: 1...3, using: &rng))
+            let start = all.removeValue(forKey: id)!
+            let s = DragSession(activeID: id, start: start, others: all, area: area)
+            var p = start
+            switch Int.random(in: 0..<4, using: &rng) {
+            case 0: p.size.width = Double.random(in: 250...1300, using: &rng)
+            case 1:
+                let x = Double.random(in: 0...(start.maxX - 250), using: &rng)
+                p = Rect(x: x, y: start.minY, width: start.maxX - x, height: start.height)
+            case 2: p.size.height = Double.random(in: 150...(1000 - start.minY), using: &rng)
+            default:
+                let y = Double.random(in: 0...(start.maxY - 150), using: &rng)
+                p = Rect(x: start.minX, y: y, width: start.width, height: start.maxY - y)
+            }
+            var memory = DragMemory()
+            let i = Interaction.detect(start: start, current: p) ?? .move
+            let r = CollisionEngine.resolve(s, proposed: p, interaction: i, config: config, memory: &memory, final: true)
+            assertNoOverlap(r)
+        }
+    }
+
     // MARK: Move
 
     func testMovingIntoANeighbourCutsTheFacingSide() {

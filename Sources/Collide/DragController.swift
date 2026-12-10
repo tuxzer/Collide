@@ -12,9 +12,8 @@ import CollideCore
 /// that changed. On mouse-up it snaps the dropped window, resolves once more,
 /// and animates everything into place.
 ///
-/// Modifiers (checked live, so you can press them mid-drag):
-///  - drag modifier (Option by default): place freely, neighbours stay put.
-///  - drag modifier + Shift: drop onto another window to swap the two.
+/// Hold the drag modifier (Option by default, checked live so you can press
+/// it mid-drag) and drop onto another window to swap the two.
 @MainActor
 final class DragController {
     private let tracker: WindowTracker
@@ -27,7 +26,7 @@ final class DragController {
     /// Minimum sizes apps enforced when we tried to shrink their windows.
     private var learnedMinSizes: [WindowID: Size] = [:]
 
-    private enum Mode { case collide, free, swap }
+    private enum Mode { case collide, swap }
 
     private struct Drag {
         var session: DragSession
@@ -149,9 +148,7 @@ final class DragController {
     }
 
     private func currentMode() -> Mode {
-        let flags = NSEvent.modifierFlags
-        guard flags.contains(settings.dragModifier.flag) else { return .collide }
-        return flags.contains(.shift) ? .swap : .free
+        NSEvent.modifierFlags.contains(settings.dragModifier.flag) ? .swap : .collide
     }
 
     /// The dragged window's live frame.
@@ -178,9 +175,6 @@ final class DragController {
         }
 
         switch mode {
-        case .free:
-            restore(&d)
-            overlay.hide()
         case .swap:
             restore(&d)
             let p = Self.axPoint(nil)
@@ -259,11 +253,6 @@ final class DragController {
         var targets: [WindowID: Rect] = [:]
 
         switch currentMode() {
-        case .free:
-            restore(&d)
-            enhancedUI.resumeAll()
-            Log.info("free drop #\(id) at \(current)")
-            return
         case .swap:
             restore(&d)
             guard let t = Swapper.target(at: p, in: d.session.others),
@@ -312,8 +301,9 @@ final class DragController {
             guard !last.isClose(to: f) else { continue }
             guard let el = tracker.element(for: id) else { continue }
             enhancedUI.suspend(windowOf: el)
-            el.setFrame(f)
-            d.applied[id] = f
+            // Apps that size in steps get the rounding on their far edge.
+            let placed = el.setFrame(f, from: last)
+            d.applied[id] = placed
             // Shrinking: check the app agreed. If it has a minimum size,
             // remember it so the engine pushes instead next time.
             if readBack, f.width < last.width - 0.5 || f.height < last.height - 0.5, let actual = el.frame {
@@ -376,7 +366,7 @@ final class FrameAnimator {
                  completion: (@MainActor () -> Void)? = nil) {
         cancel()
         guard smooth, !items.isEmpty else {
-            for (el, _, to) in items { el.setFrame(to) }
+            for (el, from, to) in items { el.setFrame(to, from: from) }
             completion?()
             return
         }
@@ -407,17 +397,19 @@ final class FrameAnimator {
     private func step() {
         let t = min(1, (ProcessInfo.processInfo.systemUptime - startTime) / duration)
         let e = 1 - pow(1 - t, 3) // ease-out cubic
+        if t >= 1 {
+            for (el, from, to) in items { el.setFrame(to, from: from) }
+            timer?.invalidate()
+            timer = nil
+            items = []
+            finished()
+            return
+        }
         for (el, from, to) in items {
             el.setFrame(Rect(x: from.minX + (to.minX - from.minX) * e,
                              y: from.minY + (to.minY - from.minY) * e,
                              width: from.width + (to.width - from.width) * e,
                              height: from.height + (to.height - from.height) * e))
-        }
-        if t >= 1 {
-            timer?.invalidate()
-            timer = nil
-            items = []
-            finished()
         }
     }
 }

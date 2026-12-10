@@ -76,4 +76,21 @@ final class LayoutEditingTests: XCTestCase {
         XCTAssertFalse(LayoutEditing.overlaps(out))
         XCTAssertEqual(LayoutEditing.position(of: right, before: cells, after: out), out[0].maxX)
     }
+
+    func testMeasuredFollowsResizedWindows() {
+        // Halves on a 1000x600 area (gap 10, edge 0), divider dragged to 60 %.
+        let area = Rect(x: 0, y: 0, width: 1000, height: 600)
+        let frames = [Rect(x: 0, y: 0, width: 595, height: 600), Rect(x: 605, y: 0, width: 395, height: 600)]
+        let cells = LayoutEditing.measured(LayoutLibrary.halves.cells, frames: frames, in: area, gap: 10, edge: 0)
+        XCTAssertEqual(cells[0].maxX, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(cells[1].x, 0.6, accuracy: 0.0001)
+        XCTAssertFalse(LayoutEditing.overlaps(cells))
+        // Exactly in the layout: unchanged.
+        let exact = LayoutMath.frames(for: LayoutLibrary.halfStack, in: area, gap: 10, edge: 0)
+        let same = LayoutEditing.measured(LayoutLibrary.halfStack.cells, frames: exact, in: area, gap: 10, edge: 0)
+        for (a, b) in zip(same, LayoutLibrary.halfStack.cells) {
+            XCTAssertEqual(a.x, b.x, accuracy: 0.0001); XCTAssertEqual(a.maxX, b.maxX, accuracy: 0.0001)
+            XCTAssertEqual(a.y, b.y, accuracy: 0.0001); XCTAssertEqual(a.maxY, b.maxY, accuracy: 0.0001)
+        }
+    }
 }

@@ -72,6 +72,37 @@ extension AXUIElement {
         return a == .success && b == .success
     }
 
+    func setPosition(_ p: Point) {
+        var pos = CGPoint(x: p.x, y: p.y)
+        guard let v = AXValueCreate(.cgPoint, &pos) else { return }
+        AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, v)
+    }
+
+    /// Like `setFrame`, for a window whose edge has to land exactly (a
+    /// neighbour that follows a dragged edge). Some apps only take sizes in
+    /// steps (terminals size by character cells), so the size they settle on
+    /// can be a few points off. When that happens the window is moved so the
+    /// edge that changed (compared with `from`) sits exactly where asked and
+    /// the rounding goes to the far edge, which keeps the gap to the window
+    /// being dragged even. Returns where the window really is.
+    @discardableResult
+    func setFrame(_ r: Rect, from: Rect) -> Rect {
+        setFrame(r)
+        guard abs(r.width - from.width) > 0.5 || abs(r.height - from.height) > 0.5,
+              let actual = frame else { return r }
+        // Big differences are a minimum size, not rounding: leave those to the engine.
+        let dw = actual.width - r.width, dh = actual.height - r.height
+        guard abs(dw) > 0.5 || abs(dh) > 0.5, abs(dw) < 40, abs(dh) < 40 else { return actual }
+        var x = r.minX, y = r.minY
+        let movedLeft = abs(r.minX - from.minX) > 0.5, movedRight = abs(r.maxX - from.maxX) > 0.5
+        let movedTop = abs(r.minY - from.minY) > 0.5, movedBottom = abs(r.maxY - from.maxY) > 0.5
+        if movedRight && !movedLeft { x = r.maxX - actual.width }
+        if movedBottom && !movedTop { y = r.maxY - actual.height }
+        let placed = Rect(x: x, y: y, width: actual.width, height: actual.height)
+        if abs(x - actual.minX) > 0.5 || abs(y - actual.minY) > 0.5 { setPosition(placed.origin) }
+        return placed
+    }
+
     func traits(bundleID: String?) -> WindowTraits {
         let size = frame?.size ?? .zero
         return WindowTraits(

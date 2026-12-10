@@ -12,6 +12,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let diagnostics = NSMenu()
     private let panel = PopupPanel()
     private var monitors: [Any] = []
+    private let popupKeys = PopupKeys()
 
     var openSettings: ((SettingsTab?) -> Void)?
 
@@ -60,6 +61,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let model = makeModel()
         let view = PopupView(
             model: model,
+            keys: popupKeys,
             apply: { [weak self] l, order in self?.apply(l, order: order) },
             openLayouts: { [weak self] in self?.closePopup(); self?.openSettings?(.layouts) },
             openSettings: { [weak self] in self?.closePopup(); self?.openSettings?(nil) },
@@ -100,6 +102,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             MainActor.assumeIsolated {
                 guard let self, self.panel.isKeyWindow else { return e }
                 if e.keyCode == 53 { self.closePopup(); return nil } // Escape
+                if e.keyCode == 48 { // Tab: next layout, Shift-Tab: previous
+                    self.popupKeys.cycle.send(e.modifierFlags.contains(.shift) ? -1 : 1)
+                    return nil
+                }
                 if e.modifierFlags.contains(.command) {
                     switch e.charactersIgnoringModifiers {
                     case ",": self.closePopup(); self.openSettings?(nil); return nil
@@ -137,10 +143,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             layouts = [current] + layouts.filter { $0.id != current.id }
         }
 
+        // Layouts the windows sit in, at the sizes they really have.
+        var cells: [String: [UnitRect]] = [:]
+        if let ctx {
+            for l in s.allLayouts {
+                guard let o = orders[l.id] else { continue }
+                let frames = o.prefix(l.windowCount).map { ctx.windows[$0].frame }
+                cells[l.id] = LayoutEditing.measured(l.cells, frames: frames, in: ctx.area, gap: s.gap, edge: s.edgePadding)
+            }
+        }
+
         return PopupModel(windowCount: count, screenName: ctx?.name ?? NSScreen.main?.localizedName ?? "this display",
                           windows: ctx?.windows.map { PopupWindow(id: $0.id, app: $0.appName, title: $0.title) } ?? [],
                           layouts: layouts, currentLayoutID: current?.id, slotOrders: orders,
-                          isSuggestion: isSuggestion, accessibilityGranted: AccessibilityPermission.isGranted)
+                          isSuggestion: isSuggestion, accessibilityGranted: AccessibilityPermission.isGranted,
+                          cells: cells)
     }
 
     func apply(_ layout: LayoutPreset, order: [WindowID]? = nil) {

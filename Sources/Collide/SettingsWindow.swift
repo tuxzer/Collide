@@ -138,7 +138,7 @@ struct Sidebar: View {
                     GroveToggle(isOn: $store.settings.collisionsEnabled, label: "Collisions on or off")
                 }
                 Text(store.settings.collisionsEnabled
-                     ? "Windows make room for each other. Hold \(store.settings.dragModifier.symbol) to drag freely."
+                     ? "Windows make room for each other. Hold \(store.settings.dragModifier.symbol) and drop on a window to swap."
                      : "Paused. Windows float and may overlap.")
                     .font(.system(size: 12)).foregroundStyle(Grove.mutedSide)
                     .fixedSize(horizontal: false, vertical: true)
@@ -522,7 +522,7 @@ struct PermissionsTab: View {
                     AccessibilityPermission.request(); PrivacyPane.accessibility.open()
                 }
                 PermissionCard(title: "Input Monitoring", optional: false,
-                               detail: "Needed for Option-drag to place freely and Option-Shift-drag to swap.",
+                               detail: "Needed for Option-drag to swap two windows.",
                                granted: input, buttonTitle: "Open System Settings") {
                     InputMonitoringPermission.request(); PrivacyPane.inputMonitoring.open()
                 }
@@ -675,8 +675,7 @@ struct ShortcutsTab: View {
             ("Apply suggested layout", ["⌃", "⌥", "Return"]),
             ("Apply layout 1 to 9", ["⌃", "⌥", "1–9"]),
             ("Toggle collisions", ["⌃", "⌥", "C"]),
-            ("Place freely while dragging", [m, "drag"]),
-            ("Swap two windows", [m, "⇧", "drag"]),
+            ("Swap two windows", [m, "drag"]),
         ]
         VStack(alignment: .leading, spacing: 18) {
             TabHeader(title: "Shortcuts", subtitle: "Drag modifiers and global keys. Keyboard shortcuts work from any app.")
@@ -684,7 +683,7 @@ struct ShortcutsTab: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Drag modifier").font(.system(size: 14, weight: .semibold))
-                        Text("Hold to place freely; add Shift to swap two windows.")
+                        Text("Hold while dragging and drop on a window to swap the two.")
                             .font(.system(size: 13)).foregroundStyle(Grove.muted)
                     }
                     Spacer()

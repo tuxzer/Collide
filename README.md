@@ -16,8 +16,8 @@ room, keeping a consistent gap and loosely snapping to useful layouts.
    tracking (open, close, move, resize, minimise, focus), ghost classification.
 2. **Collision and layout engine** (pure Swift, unit tested): configurable gap,
    neighbours shrink/expand with no overlap, soft snapping to halves, half +
-   stack, quarters, half + three-stack. Option+drag places freely,
-   Option+Shift+drag onto a window swaps them.
+   stack, quarters, half + three-stack. Option+drag onto a window
+   swaps them.
 3. **Live drag feel + rich menu bar**: preset and custom layouts, suggestions.
 4. **AeroSpace-style workspaces.**
 
@@ -82,9 +82,13 @@ held it reads the dragged window's frame (up to ~90 times a second) and asks
 function of *(frames at drag start, current dragged frame)*, so dragging back
 restores neighbours exactly and nothing drifts.
 
-- **Resize:** neighbours that shared the dragged edge follow it (shrink when
-  you grow, grow when you shrink), down to a minimum size. On drop the
-  dragged window is trimmed if a neighbour couldn't shrink further.
+- **Resize:** the dragged edge works like a divider. Windows across it
+  follow (shrink when you grow, grow when you shrink), and windows on your
+  side that line up with it (the other half of a stack) move their edge too,
+  so nothing slides over anything. Everything stops at a minimum size; on
+  drop the dragged window is trimmed if a neighbour couldn't shrink further.
+  Apps that size in steps (terminals) get their rounding on the far edge, so
+  the gap you see stays even.
 - **Move:** anything the window covers, or sits closer than the gap, is cut
   back on the side facing it (keeping the most area). A side, once picked,
   sticks while you keep dragging so neighbours don't flicker. Windows too small
@@ -94,8 +98,7 @@ restores neighbours exactly and nothing drifts.
   half + stack, quarters, half + three-stack; shown as a green preview while
   dragging) or pulls its edges onto nearby screen edges and neighbours, scaled
   by the snapping slider. Then everything eases into place.
-- **⌥ drag** places freely (neighbours stay put), **⌥⇧ drag** onto a window
-  swaps the two. The modifier is configurable and can be pressed mid-drag.
+- **⌥ drag** onto a window swaps the two. The modifier is configurable and can be pressed mid-drag.
 - Apps that refuse to shrink below some size are remembered, and the engine
   pushes their windows instead next time.
 
