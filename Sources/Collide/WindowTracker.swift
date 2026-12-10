@@ -78,7 +78,16 @@ final class WindowTracker: NSObject {
     }
 
     private func scan(_ obs: AppObserver) {
-        for el in obs.currentWindows() { discover(el, in: obs) }
+        for el in obs.currentWindows() {
+            // Windows we already know are kept current by AX notifications, so
+            // a rescan only re-reads their frame (one AX call instead of the
+            // dozen a full snapshot and classification takes).
+            if let id = el.windowID, store[id] != nil, obs.windows[id] != nil {
+                if let frame = el.frame { emit(.frameChanged(id, frame)) }
+                continue
+            }
+            discover(el, in: obs)
+        }
     }
 
     private func discover(_ el: AXUIElement, in obs: AppObserver) {

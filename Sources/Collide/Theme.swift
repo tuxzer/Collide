@@ -6,7 +6,6 @@ import CollideCore
 /// floating near-white card.
 enum Grove {
     static let sidebar = Color(hex: 0xC9E0CC)
-    static let backdrop = Color(hex: 0xE4ECE3)
     static let card = Color(hex: 0xF8FAF7)
     static let ink = Color(hex: 0x1F3A2E)
     static let inkSoft = Color(hex: 0x24402F)

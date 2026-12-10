@@ -508,45 +508,30 @@ struct LayoutCard: View {
 
 struct PermissionsTab: View {
     @State private var ax = AccessibilityPermission.isGranted
-    @State private var input = InputMonitoringPermission.isGranted
-    @State private var screen = ScreenRecordingPermission.isGranted
     private let poll = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            TabHeader(title: "Permissions", subtitle: "Collide needs a couple of macOS permissions to move windows for you.")
+            TabHeader(title: "Permissions", subtitle: "Collide needs one macOS permission to move windows for you.")
             VStack(spacing: 12) {
-                PermissionCard(title: "Accessibility", optional: false,
+                PermissionCard(title: "Accessibility",
                                detail: "Required. Lets Collide read, move and resize windows.",
                                granted: ax, buttonTitle: "Open System Settings") {
                     AccessibilityPermission.request(); PrivacyPane.accessibility.open()
                 }
-                PermissionCard(title: "Input Monitoring", optional: false,
-                               detail: "Needed for Option-drag to swap two windows.",
-                               granted: input, buttonTitle: "Open System Settings") {
-                    InputMonitoringPermission.request(); PrivacyPane.inputMonitoring.open()
-                }
-                PermissionCard(title: "Screen Recording", optional: true,
-                               detail: "Shows live window thumbnails in layout previews.",
-                               granted: screen, buttonTitle: "Allow") {
-                    ScreenRecordingPermission.request()
-                }
             }
             .frame(maxWidth: 640)
-            Text("Collide never records your screen or keystrokes. Permissions are only used to see where windows are and which modifier you are holding while dragging.")
+            Text("Collide never records your screen or keystrokes. Accessibility is only used to see where windows are and to move them.")
                 .font(.system(size: 13)).foregroundStyle(Grove.muted).frame(maxWidth: 640, alignment: .leading)
         }
         .onReceive(poll) { _ in
             ax = AccessibilityPermission.isGranted
-            input = InputMonitoringPermission.isGranted
-            screen = ScreenRecordingPermission.isGranted
         }
     }
 }
 
 struct PermissionCard: View {
     var title: String
-    var optional: Bool
     var detail: String
     var granted: Bool
     var buttonTitle: String
@@ -557,17 +542,15 @@ struct PermissionCard: View {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10)
-                        .fill(granted ? Color(hex: 0xDCEFE0) : optional ? Color(hex: 0xECEFEC) : Color(hex: 0xFBEBD3))
-                    Image(systemName: granted ? "checkmark" : optional ? "display" : "exclamationmark")
+                        .fill(granted ? Color(hex: 0xDCEFE0) : Color(hex: 0xFBEBD3))
+                    Image(systemName: granted ? "checkmark" : "exclamationmark")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(granted ? Grove.accentDeep : optional ? Grove.muted : Color(hex: 0x8A5A12))
+                        .foregroundStyle(granted ? Grove.accentDeep : Color(hex: 0x8A5A12))
                 }
                 .frame(width: 36, height: 36)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    (Text(title).fontWeight(.semibold)
-                     + Text(optional ? " (optional)" : "").fontWeight(.medium).foregroundColor(Grove.muted))
-                        .font(.system(size: 14))
+                    Text(title).font(.system(size: 14, weight: .semibold))
                     Text(detail).font(.system(size: 13)).foregroundStyle(Grove.muted)
                 }
                 Spacer()
