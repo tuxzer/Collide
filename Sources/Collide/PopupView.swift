@@ -44,8 +44,8 @@ struct PopupWindow: Equatable {
 struct PopupView: View {
     var model: PopupModel
     var keys = PopupKeys()
-    /// Layout plus window ids in slot order.
-    var apply: (LayoutPreset, [WindowID]) -> Void
+    /// Layout plus window ids in slot order. True when at least one window moved.
+    var apply: (LayoutPreset, [WindowID]) -> Bool
     var openLayouts: () -> Void
     var openSettings: () -> Void
     var grantAccess: () -> Void
@@ -124,28 +124,24 @@ struct PopupView: View {
                                     set: { newOrder in
                                         order = newOrder
                                         // Once applied, swaps move the real windows right away.
-                                        if applied { apply(sized(sel), ids(newOrder)) }
+                                        if applied { applied = apply(sized(sel), ids(newOrder)) }
                                     }),
                      resized: { cells in
                          // Resizing in the preview resizes the real windows.
                          sizes[sel.id] = cells
                          var l = sel
                          l.cells = cells
-                         apply(l, ids(order ?? model.initialOrder(for: sel)))
-                         applied = true
+                         applied = apply(l, ids(order ?? model.initialOrder(for: sel)))
                      })
             .id(sel.id)
             .animation(.easeOut(duration: 0.18), value: sel.id)
         Button {
-            apply(sized(sel), ids(order ?? model.initialOrder(for: sel)))
-            applied = true
+            applied = apply(sized(sel), ids(order ?? model.initialOrder(for: sel)))
         } label: {
-            HStack(spacing: 10) {
-                Text(applied ? "Applied" : model.currentLayoutID == sel.id && (order != nil || sizes[sel.id] != nil) ? "Rearrange windows" : "Apply \(sel.name)")
-                    .font(.system(size: 14, weight: .semibold))
-                HStack(spacing: 3) { KeyCap(text: "⌃", dark: true); KeyCap(text: "⌥", dark: true); KeyCap(text: "↩", dark: true) }
-            }
-            .foregroundStyle(.white)
+            // "Applied" only once the windows really moved into this layout.
+            Text(applied ? "Applied" : "Apply")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
             .frame(maxWidth: .infinity).frame(height: 42)
             .background(RoundedRectangle(cornerRadius: 12).fill(Grove.accentDeep))
             .contentShape(Rectangle())
@@ -268,11 +264,6 @@ struct ArrangeBoard: View {
                     }
                 }
             }
-            if order.count > 1 {
-                Text(selected == nil ? "Drag windows onto each other to swap, or drag the gaps to resize."
-                                     : "Now click where it should go.")
-                    .font(.system(size: 11)).foregroundStyle(Grove.paperMuted)
-            }
         }
     }
 
@@ -313,7 +304,7 @@ struct ArrangeBoard: View {
             let edges = LayoutEditing.edges(resize?.start ?? cells)
             ForEach(Array(edges.enumerated()), id: \.offset) { _, e in
                 let isDragged = resize?.edge == e
-                EdgeHandle(edge: e, position: isDragged ? resizePosition : e.position, inner: inner, active: isDragged)
+                GapHandle(edge: e, position: isDragged ? resizePosition : e.position, inner: inner, active: isDragged)
                     .zIndex(2)
                     .gesture(
                         DragGesture(minimumDistance: 1)
@@ -429,4 +420,36 @@ final class PopupPanel: NSPanel {
     }
 
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }
+}
+
+/// An invisible grab area over a gap in the popup preview: the cursor changes
+/// on hover, and a thin line shows only while you drag.
+struct GapHandle: View {
+    var edge: LayoutEdge
+    var position: Double
+    var inner: CGRect
+    var active: Bool
+    @State private var hover = false
+
+    var body: some View {
+        let thick: CGFloat = 10
+        let vertical = edge.axis == .vertical
+        let pos = vertical ? inner.minX + position * inner.width : inner.minY + position * inner.height
+        let s = vertical ? inner.minY + edge.spanStart * inner.height : inner.minX + edge.spanStart * inner.width
+        let e = vertical ? inner.minY + edge.spanEnd * inner.height : inner.minX + edge.spanEnd * inner.width
+        let len = max(0, e - s)
+        ZStack {
+            Color.clear
+            Capsule().fill(Grove.accentDeep.opacity(active ? 0.55 : 0))
+                .frame(width: vertical ? 2 : len * 0.5, height: vertical ? len * 0.5 : 2)
+        }
+        .frame(width: vertical ? thick : len, height: vertical ? len : thick)
+        .contentShape(Rectangle())
+        .offset(x: vertical ? pos - thick / 2 : s, y: vertical ? s : pos - thick / 2)
+        .onHover { inside in
+            hover = inside
+            if inside { (vertical ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() } else { NSCursor.pop() }
+        }
+        .accessibilityLabel(vertical ? "Resize side by side windows" : "Resize stacked windows")
+    }
 }

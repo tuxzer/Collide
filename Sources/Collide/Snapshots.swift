@@ -32,7 +32,7 @@ enum Snapshots {
                                layouts: LayoutSuggester.suggestions(for: 5, from: store.settings.allLayouts),
                                currentLayoutID: nil, slotOrders: [:],
                                isSuggestion: true, accessibilityGranted: true)
-        let popup = PopupView(model: model, apply: { _, _ in }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
+        let popup = PopupView(model: model, apply: { _, _ in true }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
             .background(Color(hex: 0xD8D3C4))
         render(popup, size: nil, to: dir.appendingPathComponent("popup.png"))
 
@@ -41,7 +41,7 @@ enum Snapshots {
                                 windows: [PopupWindow(id: 1, app: "Safari", title: "Apple Developer")],
                                 layouts: LayoutSuggester.suggestions(for: 1, from: store.settings.allLayouts),
                                 currentLayoutID: nil, slotOrders: [:], isSuggestion: true, accessibilityGranted: true)
-        let singlePopup = PopupView(model: single, apply: { _, _ in }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
+        let singlePopup = PopupView(model: single, apply: { _, _ in true }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
             .background(Color(hex: 0xD8D3C4))
         render(singlePopup, size: nil, to: dir.appendingPathComponent("popup-single-window.png"))
 
