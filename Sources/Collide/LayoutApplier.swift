@@ -28,7 +28,7 @@ enum LayoutApplier {
 
     /// A window AeroSpace (or anything else) has parked off screen, e.g.
     /// because it belongs to an inactive workspace. Never touch those.
-    static func isParked(_ frame: Rect, screens: [Rect] = screenRects) -> Bool {
+    static func isParked(_ frame: Rect, screens: [Rect]) -> Bool {
         frame.isParkedOffscreen(screens: screens)
     }
 
