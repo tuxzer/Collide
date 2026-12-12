@@ -101,7 +101,11 @@ final class DragController {
         // The window server knows what's really on screen right now; the
         // tracker's store can be a beat behind and also remembers windows
         // on other Spaces, which must not act as invisible obstacles.
+        // Windows AeroSpace parked in a corner (inactive workspaces) still
+        // count as on screen for the window server: leave them out entirely.
+        let screenRects = LayoutApplier.screenRects
         let visible = WindowServer.onScreen(excludingPID: ProcessInfo.processInfo.processIdentifier)
+            .filter { !LayoutApplier.isParked($0.frame, screens: screenRects) }
         guard let hit = visible.first(where: { $0.frame.contains(p) }) else { return }
         if tracker.store[hit.id] == nil { tracker.refresh(pid: hit.pid) }
         guard let w = tracker.store[hit.id], w.participatesInLayout,

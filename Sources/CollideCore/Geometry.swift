@@ -57,6 +57,23 @@ public struct Rect: Equatable, Hashable, Codable, Sendable, CustomStringConverti
         p.x >= minX && p.x < maxX && p.y >= minY && p.y < maxY
     }
 
+    /// Share of this rect's area (0...1) that lies on `screens`. Screens never
+    /// overlap, so the pieces simply add up.
+    public func visibleFraction(on screens: [Rect]) -> Double {
+        guard area > 0 else { return 0 }
+        let shown = screens.reduce(0.0) { $0 + (intersection($1)?.area ?? 0) }
+        return min(1, shown / area)
+    }
+
+    /// True for a window that has been pushed almost entirely off every
+    /// display. AeroSpace hides the windows of inactive workspaces this way:
+    /// it parks them in a screen corner with a sliver left showing. Such
+    /// windows belong to another workspace and must never be laid out,
+    /// pushed or pulled back.
+    public func isParkedOffscreen(screens: [Rect], minVisibleFraction: Double = 0.25) -> Bool {
+        !isEmpty && !screens.isEmpty && visibleFraction(on: screens) < minVisibleFraction
+    }
+
     /// Grow (positive) or shrink (negative) on every side.
     public func insetBy(_ d: Double) -> Rect {
         Rect(x: minX + d, y: minY + d, width: width - 2 * d, height: height - 2 * d)

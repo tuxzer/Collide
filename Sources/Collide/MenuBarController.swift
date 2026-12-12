@@ -202,7 +202,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let others = store.windows.values.filter { $0.kind.isManaged && !$0.participatesInLayout }
         let overlaps = store.overlappingPairs()
 
+        let screens = LayoutApplier.screenRects
+        let parked = managed.filter { LayoutApplier.isParked($0.frame, screens: screens) }.count
         menu.addItem(disabled("\(managed.count) managed · \(ghosts.count) ghost · \(others.count) hidden/fullscreen"))
+        if parked > 0 { menu.addItem(disabled("\(parked) parked off screen (other AeroSpace workspaces), left alone")) }
         menu.addItem(disabled(overlaps.isEmpty ? "No overlapping windows" : "\(overlaps.count) overlapping pair\(overlaps.count == 1 ? "" : "s")"))
         menu.addItem(.separator())
 
