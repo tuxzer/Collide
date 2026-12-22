@@ -26,6 +26,13 @@ final class GeometryTests: XCTestCase {
                        Rect(x: 10, y: 10, width: 80, height: 30))
     }
 
+    func testShiftedIntoArea() {
+        let area = Rect(x: 0, y: 25, width: 1000, height: 700)
+        XCTAssertEqual(Rect(x: 800, y: 100, width: 400, height: 300).shifted(into: area), Rect(x: 600, y: 100, width: 400, height: 300))
+        XCTAssertEqual(Rect(x: 100, y: 100, width: 400, height: 300).shifted(into: area), Rect(x: 100, y: 100, width: 400, height: 300))
+        XCTAssertEqual(Rect(x: 500, y: 0, width: 1200, height: 300).shifted(into: area), Rect(x: 0, y: 25, width: 1200, height: 300))
+    }
+
     func testVisibleFractionAcrossScreens() {
         let screens = [Rect(x: 0, y: 0, width: 1000, height: 800), Rect(x: 1000, y: 0, width: 1000, height: 800)]
         XCTAssertEqual(Rect(x: 900, y: 0, width: 200, height: 100).visibleFraction(on: screens), 1, accuracy: 1e-9)

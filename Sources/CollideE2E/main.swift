@@ -66,7 +66,9 @@ final class Driver {
                 mouseButton: .left)?.post(tap: .cghidEventTap)
     }
 
-    private func drag(from a: Point, to b: Point, seconds: Double = 0.7, whileHeld: () -> Void = {}) {
+    /// `watching`: report how long these windows overlapped on the way.
+    private func drag(from a: Point, to b: Point, seconds: Double = 0.7, watching: [TestApp] = [], whileHeld: () -> Void = {}) {
+        var looks = 0, overlapping = 0
         post(.mouseMoved, a); wait(0.15)
         post(.leftMouseDown, a); wait(0.05)
         let steps = max(2, Int(seconds * 100))
@@ -74,7 +76,12 @@ final class Driver {
             let t = Double(i) / Double(steps)
             post(.leftMouseDragged, Point(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
             wait(seconds / Double(steps))
+            if !watching.isEmpty && i % 4 == 0 {
+                looks += 1
+                if CollisionEngine.anyOverlap(watching.compactMap(\.frame), tolerance: 2) { overlapping += 1 }
+            }
         }
+        if looks > 0 { print("  info overlapping in \(overlapping) of \(looks) looks during the drag") }
         whileHeld()
         post(.leftMouseUp, b)
     }
@@ -95,6 +102,12 @@ final class Driver {
         let text = zip(apps, frames).map { "\($0.name) \($1.map { "\($0)" } ?? "gone")" }.joined(separator: "  ")
         expect(!frames.contains { $0 == nil } && !CollisionEngine.anyOverlap(frames.compactMap { $0 }, tolerance: 2),
                "nothing overlaps \(when): \(text)")
+    }
+
+    /// Neighbours have to stay on screen too, or "no overlap" is too easy.
+    private func expectOnScreen(_ apps: [TestApp]) {
+        let out = apps.filter { a in a.frame.map { !$0.shifted(into: area).isClose(to: $0, tolerance: 4) } ?? true }
+        expect(out.isEmpty, "neighbours are fully on screen\(out.map { " (not \($0.name))" }.joined())")
     }
 
     private func scenario(_ name: String, _ specs: [(String, [String], Rect)], _ body: ([TestApp]) -> Void) {
@@ -126,7 +139,7 @@ final class Driver {
 
         scenario("Move a half into its neighbour", [("A", [], halves[0]), ("B", [], halves[1])]) { apps in
             let a = titleBar(apps[0].frame!)
-            drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y)) {
+            drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y), watching: apps) {
                 wait(0.3)
                 expectClear(apps, "while held")
             }
@@ -167,14 +180,16 @@ final class Driver {
             drag(from: a, to: Point(x: a.x + w * 0.2, y: a.y))
             wait(2)
             expectClear(apps, "after the drop")
+            expectOnScreen(apps)
         }
 
         scenario("A neighbour that is slow to resize",
                  [("A", [], stack[0]), ("B", ["--slow", "120"], stack[1]), ("C", [], stack[2])]) { apps in
             let a = titleBar(apps[0].frame!)
-            drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y))
+            drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y), watching: apps)
             wait(2.5)
             expectClear(apps, "after the drop")
+            expectOnScreen(apps)
         }
 
         scenario("Terminals that size in steps",
@@ -183,6 +198,7 @@ final class Driver {
             drag(from: a, to: Point(x: a.x + w * 0.13, y: a.y))
             wait(2.5)
             expectClear(apps, "after the drop")
+            expectOnScreen(apps)
         }
 
         scenario("A quick flick", [("A", [], halves[0]), ("B", [], halves[1])]) { apps in
@@ -200,6 +216,7 @@ final class Driver {
             post(.leftMouseDown, b); wait(0.03); post(.leftMouseUp, b)
             wait(2)
             expectClear(apps, "in the end")
+            expectOnScreen(apps)
         }
 
         scenario("Ten drags in a row",

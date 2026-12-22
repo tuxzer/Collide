@@ -459,7 +459,14 @@ final class DragController {
         for w in visibleWindows() where w.id == id || s.session.others[w.id] != nil { live[w.id] = w.frame }
         guard let active = live.removeValue(forKey: id) else { return finishSettling(live: live) }
 
-        if CollisionEngine.anyOverlap([active] + live.values, tolerance: 1.5), s.passes < 5 {
+        // An app that refused a size may also stick out of the screen now.
+        let inner = s.session.area.insetBy(settings.edgePadding)
+        let home = live.mapValues { $0.shifted(into: inner) }
+        let pushedOut = live.keys.contains { wid in
+            guard let was = s.original[wid], let f = live[wid] else { return false }
+            return was.shifted(into: inner).isClose(to: was, tolerance: 2) && !f.isClose(to: home[wid]!, tolerance: 3)
+        }
+        if pushedOut || CollisionEngine.anyOverlap([active] + live.values, tolerance: 1.5), s.passes < 5 {
             s.passes += 1
             // A window that ignores us twice isn't going to listen: work around it.
             if s.passes > 1 {
@@ -469,13 +476,13 @@ final class DragController {
                 }
             }
             s.session.start = active
-            s.session.others = live
+            s.session.others = home
             s.session.restFrames = [:]
             s.session.minSizes = learnedMinSizes
             var memory = DragMemory()
             let res = CollisionEngine.resolve(s.session, proposed: active, interaction: .move,
                                               config: EngineConfig(settings: settings), memory: &memory, final: true)
-            Log.info("settle pass \(s.passes): still overlapping, adjusting")
+            Log.info("settle pass \(s.passes): not clear yet, adjusting")
             // The screen is too small for all of them; more passes won't help.
             if !res.isClear { s.passes = 5 }
             var targets = res.frames

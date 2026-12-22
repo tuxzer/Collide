@@ -45,7 +45,8 @@ jobs:
       - name: Same test on v1.4.2
         if: always()
         continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p /tmp/old && cd /tmp/old
-          curl -sSL -o c.zip https://github.com/tuxzer/collide/releases/download/v1.4.2/Collide-1.4.2.zip || true
-          ditto -x -k c.zip . && cd "$GITHUB_WORKSPACE" && scripts/e2e.sh /tmp/old/Collide.app
+          mkdir -p /tmp/old && gh release download v1.4.2 -D /tmp/old -p '*.zip' && ditto -x -k /tmp/old/*.zip /tmp/old
+          scripts/e2e.sh /tmp/old/Collide.app

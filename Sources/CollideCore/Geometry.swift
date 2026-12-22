@@ -79,6 +79,13 @@ public struct Rect: Equatable, Hashable, Codable, Sendable, CustomStringConverti
         Rect(x: minX + d, y: minY + d, width: width - 2 * d, height: height - 2 * d)
     }
 
+    /// Moved (never resized) so it sits inside `area`, or at its top-left
+    /// corner when it's too big for that.
+    public func shifted(into area: Rect) -> Rect {
+        Rect(x: max(area.minX, min(minX, area.maxX - width)), y: max(area.minY, min(minY, area.maxY - height)),
+             width: width, height: height)
+    }
+
     /// Approximate equality, for ignoring sub-pixel noise from AX reports.
     public func isClose(to other: Rect, tolerance: Double = 0.5) -> Bool {
         abs(minX - other.minX) <= tolerance && abs(minY - other.minY) <= tolerance

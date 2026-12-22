@@ -143,19 +143,20 @@ final class WindowMover: @unchecked Sendable {
     private func settle(_ job: Job, _ pid: pid_t) -> Rect? {
         let r = job.target
         var actual = r
-        for attempt in 0..<3 {
+        for attempt in 0..<4 {
             guard let f = stableFrame(job, pid) else {
                 // Interrupted, or the window is gone and has nothing to report.
                 return locked { pending[pid]?.isEmpty ?? true } ? r : nil
             }
             actual = f
             if f.isClose(to: r, tolerance: 1) { return f }
-            if attempt < 2 {
+            if attempt < 3 {
                 // Terminals size in whole character cells. If one rounded up,
-                // ask for less so it rounds down instead of overlapping.
+                // ask for less each time until it rounds down instead of overlapping.
                 let dw = f.width - r.width, dh = f.height - r.height
                 let isRounding = max(dw, dh) > 1 && max(dw, dh) < 40
-                let ask = isRounding ? Size(width: r.width - max(0, dw), height: r.height - max(0, dh)) : r.size
+                let less = Double(attempt + 1)
+                let ask = isRounding ? Size(width: r.width - max(0, dw) * less, height: r.height - max(0, dh) * less) : r.size
                 job.element.place(Rect(origin: r.origin, size: ask), from: f)
             }
         }
