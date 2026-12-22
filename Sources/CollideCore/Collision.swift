@@ -1,11 +1,16 @@
 /// The collision engine: given the window being dragged and where everything
-/// was when the drag started, work out where every neighbour should be so
-/// nothing overlaps and every pair keeps the configured gap.
+/// was when the drag started, work out where every window should be so nothing
+/// overlaps and neighbours keep the configured gap.
 ///
-/// It is a pure function of (drag-start frames, current dragged frame), not
-/// an incremental simulation. Neighbours are always recomputed from where
-/// they were when the drag began, so dragging back restores them exactly and
-/// small mouse jitter can never accumulate into drift.
+/// It is a function of (drag-start frames, current dragged frame), not an
+/// incremental simulation: neighbours are always worked out from where they
+/// were when the drag began, so dragging back restores them exactly and small
+/// jitter can't add up to drift. `DragMemory` only breaks ties, so neighbours
+/// don't flicker between two equally good places.
+///
+/// This file decides what each window would like (stay put, follow the
+/// dragged edge, take the spot the dragged window left); `Separator` finds the
+/// closest arrangement where nothing overlaps.
 
 /// Which edges of a window a resize is moving.
 public struct Edges: OptionSet, Hashable, Sendable {
@@ -42,16 +47,11 @@ public enum Interaction: Equatable, Sendable {
     }
 }
 
-/// A side of a neighbour that gets cut back (or that it is pushed towards).
-public enum Side: Equatable, Hashable, Sendable {
-    case left, right, top, bottom
-}
-
 public struct EngineConfig: Equatable, Sendable {
     public var gap: Double
     public var edgePadding: Double
     public var mode: NeighbourMode
-    /// Smallest size Collide will shrink a neighbour to.
+    /// Smallest size Collide will shrink a window to.
     public var minSize: Size
     /// How far apart (beyond the gap) two windows can be and still count as
     /// sharing an edge, so a resize drags the neighbour's edge along.
@@ -83,25 +83,33 @@ public struct DragSession: Equatable, Sendable {
     public var area: Rect
     /// Per-window minimum sizes learnt from apps that refused to shrink further.
     public var minSizes: [WindowID: Size]
+    /// Windows an earlier drag squeezed, and the frame they had before that.
+    /// They grow back towards it when the dragged window makes room.
+    public var restFrames: [WindowID: Rect]
+    /// Windows that ignore being moved or resized.
+    public var fixed: Set<WindowID>
 
     public init(activeID: WindowID, start: Rect, others: [WindowID: Rect], area: Rect,
-                minSizes: [WindowID: Size] = [:]) {
+                minSizes: [WindowID: Size] = [:], restFrames: [WindowID: Rect] = [:],
+                fixed: Set<WindowID> = []) {
         self.activeID = activeID; self.start = start; self.others = others
-        self.area = area; self.minSizes = minSizes
+        self.area = area; self.minSizes = minSizes; self.restFrames = restFrames; self.fixed = fixed
     }
 }
 
-/// Small bit of state carried between ticks of one drag, so a neighbour
-/// doesn't flicker between being cut on its left and its right while the
-/// dragged window crosses its middle.
+/// The arrangement chosen on the previous tick. It wins ties, so a neighbour
+/// doesn't flicker between two sides while the dragged window crosses it.
 public struct DragMemory: Equatable, Sendable {
-    public var sides: [WindowID: Side] = [:]
+    var ids: [WindowID] = []
+    var relations: [Relation] = []
+    /// Windows that were sent to the spot the dragged window came from.
+    var relocated: Set<WindowID> = []
     public init() {}
 }
 
 public struct Resolution: Equatable, Sendable {
-    /// Where the dragged window should end up. Equal to the input during a
-    /// live drag except in `.stop` mode at drop time.
+    /// Where the dragged window should end up. During a live drag this is
+    /// only advice (the hand wins); on drop it is applied.
     public var active: Rect
     /// New frames for every neighbour (drag-start frame if unaffected).
     public var frames: [WindowID: Rect]
@@ -110,6 +118,9 @@ public struct Resolution: Equatable, Sendable {
     public func changes(from baseline: [WindowID: Rect], tolerance: Double = 0.5) -> [WindowID: Rect] {
         frames.filter { id, r in baseline[id].map { !$0.isClose(to: r, tolerance: tolerance) } ?? true }
     }
+
+    /// True when no two windows overlap.
+    public var isClear: Bool { !CollisionEngine.anyOverlap([active] + frames.values) }
 }
 
 public enum CollisionEngine {
@@ -118,104 +129,156 @@ public enum CollisionEngine {
     /// - Parameters:
     ///   - proposed: where the dragged window is now.
     ///   - interaction: move or resize (with the edges being dragged).
-    ///   - final: true on mouse-up. In `.stop` mode the dragged window is fitted
-    ///     into the free space only then, so we never fight the user's hand.
+    ///   - final: true on mouse-up. Windows that already overlapped each other
+    ///     before the drag are only separated then.
+    ///   - keepAtLeast: share of its width and height every window keeps if
+    ///     at all possible (0...1), on top of its minimum size.
     public static func resolve(_ session: DragSession, proposed: Rect, interaction: Interaction,
-                               config: EngineConfig, memory: inout DragMemory, final: Bool = false) -> Resolution {
-        var frames = session.others
-        var active = proposed
+                               config: EngineConfig, memory: inout DragMemory, final: Bool = false,
+                               keepAtLeast: Double = 0) -> Resolution {
+        if config.mode == .stop && !final { return Resolution(active: proposed, frames: session.others) }
+        let ids = session.others.keys.sorted()
+        guard !ids.isEmpty else { return Resolution(active: proposed, frames: [:]) }
 
-        if config.mode == .stop {
-            if final { active = fitIntoFreeSpace(active, avoiding: Array(frames.values), session: session, config: config) }
-            return Resolution(active: active, frames: frames)
+        // What each window would like: stay, or follow the dragged edge.
+        var wants = session.others
+        if config.mode != .stop, case .resize(let edges) = interaction {
+            wants.merge(followEdges(session, proposed: proposed, edges: edges, config: config)) { _, new in new }
         }
 
-        // 1. Resizing: neighbours that shared the dragged edge follow it, so
-        //    shrinking a window expands its neighbour and vice versa.
-        var attached: Set<WindowID> = []
-        if case .resize(let edges) = interaction {
-            for (id, r) in followEdges(session, proposed: proposed, edges: edges, config: config) {
-                frames[id] = r
-                attached.insert(id)
+        func attempt(relocating moved: Set<WindowID>) -> Separator.Outcome {
+            let s = separator(session, ids: ids, wants: wants, relocated: moved, proposed: proposed,
+                              interaction: interaction, config: config, final: final, keepAtLeast: keepAtLeast)
+            let seed = memory.ids == ids && memory.relocated == moved ? [memory.relations] : []
+            return s.solve(seeds: seed)
+        }
+
+        // Either neighbours make room where they are, or the ones the dragged
+        // window landed on trade places with it. Whichever disturbs them less.
+        var bestSet: Set<WindowID> = []
+        var best = attempt(relocating: [])
+        func bonus(_ set: Set<WindowID>) -> Double { memory.ids == ids && memory.relocated == set ? 0.05 : 0 }
+        if best.cost > 0.001 {
+            for set in relocations(session, proposed: proposed, interaction: interaction, config: config, memory: memory) {
+                let o = attempt(relocating: set)
+                if o.cost - bonus(set) < best.cost - bonus(bestSet) - 1e-6 { best = o; bestSet = set }
             }
         }
+        memory.ids = ids
+        memory.relations = best.relations
+        memory.relocated = bestSet
 
-        // 2. Anything the dragged window now covers (or crowds inside the gap)
-        //    gets cut back, or pushed away.
-        var pushed: [WindowID] = []
-        for id in frames.keys.sorted() where !attached.contains(id) {
-            let r = frames[id]!
-            guard crowds(active, r, gap: config.gap) else {
-                memory.sides[id] = nil
+        var frames: [WindowID: Rect] = [:]
+        for (i, id) in ids.enumerated() { frames[id] = best.frames[i + 1] }
+        // "Stop at edge" with no free space anywhere near: go back.
+        if config.mode == .stop, frames.values.contains(where: { $0.intersects(best.frames[0]) }) {
+            return Resolution(active: session.start, frames: session.others)
+        }
+        return Resolution(active: best.frames[0], frames: frames)
+    }
+
+    /// Make room for a window that has just opened: it and the windows it
+    /// landed on share the space, each keeping about half its size if that's possible.
+    public static func makeRoom(for id: WindowID, at frame: Rect, session: DragSession,
+                                config: EngineConfig) -> Resolution {
+        var last = Resolution(active: frame, frames: session.others)
+        for share in [0.48, 0.3, 0] {
+            var memory = DragMemory()
+            last = resolve(session, proposed: frame, interaction: .move, config: config, memory: &memory,
+                           final: true, keepAtLeast: share)
+            if last.isClear { break }
+        }
+        return last
+    }
+
+    // MARK: Setting up the solver
+
+    private static func separator(_ s: DragSession, ids: [WindowID], wants: [WindowID: Rect],
+                                  relocated: Set<WindowID>, proposed: Rect, interaction: Interaction,
+                                  config: EngineConfig, final: Bool, keepAtLeast: Double) -> Separator {
+        let inner = s.area.insetBy(config.edgePadding)
+        /// The usable area, stretched for a window that already sticks out of it.
+        func bounds(_ r: Rect) -> Rect {
+            let x0 = min(inner.minX, r.minX), x1 = max(inner.maxX, r.maxX)
+            let y0 = min(inner.minY, r.minY), y1 = max(inner.maxY, r.maxY)
+            return Rect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        }
+        /// Minimum size, never more than what the window has now.
+        func floor(_ id: WindowID, _ now: Rect) -> Size {
+            let m = s.minSize(for: id, config: config)
+            return Size(width: min(now.width, max(m.width, now.width * keepAtLeast)),
+                        height: min(now.height, max(m.height, now.height * keepAtLeast)))
+        }
+
+        var isMove = false
+        if case .move = interaction { isMove = true }
+        var bodies = [Body(current: proposed, want: proposed, minSize: floor(s.activeID, proposed),
+                           bounds: bounds(proposed), keepsSize: isMove)]
+        let spots = relocatedFrames(s, relocated)
+        for id in ids {
+            let now = s.others[id]!
+            let want = spots[id] ?? wants[id]!
+            let pinned = config.mode == .stop || s.fixed.contains(id)
+            bodies.append(Body(current: now, want: pinned ? now : want, minSize: floor(id, now),
+                               bounds: bounds(spots[id] == nil ? now : want), isFixed: pinned,
+                               keepsSize: config.mode == .push,
+                               growTo: spots[id] == nil && isMove ? s.restFrames[id] : nil))
+        }
+
+        let n = bodies.count
+        var rules = [PairRule](repeating: PairRule(natural: .free, naturalGap: 0, mayOverlap: true, freeCost: 0), count: n * n)
+        for i in 0..<n { for j in (i + 1)..<max(n, i + 1) {
+            if i == 0 {
+                rules[j] = PairRule(natural: Relation.natural(proposed, bodies[j].want).relation,
+                                    naturalGap: config.gap, mayOverlap: false, freeCost: 4 * Separator.givenUp)
                 continue
             }
-            let minSize = session.minSize(for: id, config: config)
-            let preferred = memory.sides[id] ?? preferredSide(for: r, against: active, interaction: interaction)
-            // A push must not shove this window onto one that can't get out of its way.
-            let current = frames
-            let acceptable: (Rect) -> Bool = { moved in
-                current.allSatisfy { oid, o in
-                    oid == id || !crowds(moved, o, gap: config.gap)
-                        || (!attached.contains(oid)
-                            && bestCut(of: o, by: moved, gap: config.gap,
-                                       minSize: session.minSize(for: oid, config: config)) != nil)
-                }
-            }
-            if let room = makeRoom(for: r, from: active, preferred: preferred, minSize: minSize,
-                                   area: session.area, config: config, acceptable: acceptable) {
-                memory.sides[id] = room.0
-                frames[id] = room.1
-                if room.1.size == r.size { pushed.append(id) }
-            }
-        }
+            let a = ids[i - 1], b = ids[j - 1]
+            let moved = relocated.contains(a) || relocated.contains(b)
+            let (rel, sep) = moved ? Relation.natural(bodies[i].want, bodies[j].want)
+                                   : Relation.natural(bodies[i].current, bodies[j].current)
+            let overlapped = !moved && sep < -0.5
+            let stuck = bodies[i].isFixed && bodies[j].isFixed
+            rules[i * n + j] = PairRule(natural: rel,
+                                        naturalGap: moved || overlapped ? config.gap : min(config.gap, max(0, sep)),
+                                        mayOverlap: stuck || (overlapped && !final), freeCost: Separator.givenUp)
+        } }
+        return Separator(bodies: bodies, gap: config.gap, rules: rules)
+    }
 
-        // 2b. A window that followed the dragged edge must not slide over one
-        //     that didn't (it wasn't lined up with the divider): cut that one back.
-        for a in attached.sorted() {
-            let mover = frames[a]!
-            for id in frames.keys.sorted() where !attached.contains(id) {
-                let r = frames[id]!
-                guard crowds(mover, r, gap: config.gap) else { continue }
-                let minSize = session.minSize(for: id, config: config)
-                if let c = bestCut(of: r, by: mover, gap: config.gap, minSize: minSize,
-                                   preferred: preferredSide(for: r, against: mover, interaction: interaction)) {
-                    frames[id] = c.1
-                }
-            }
-        }
+    // MARK: Trading places
 
-        // 3. A pushed window may now crowd another one: that one gets cut back
-        //    (only shrinking, so this can't cascade forever).
-        for p in pushed {
-            let obstacle = frames[p]!
-            for id in frames.keys.sorted() where id != p && !attached.contains(id) {
-                let r = frames[id]!
-                guard crowds(obstacle, r, gap: config.gap) else { continue }
-                let minSize = session.minSize(for: id, config: config)
-                if let cut = bestCut(of: r, by: obstacle, gap: config.gap, minSize: minSize) { frames[id] = cut.1 }
-            }
-        }
+    /// Groups of windows worth sending to the spot the dragged window came
+    /// from: each one it covers, and all of them together (a whole stack).
+    private static func relocations(_ s: DragSession, proposed: Rect, interaction: Interaction,
+                                    config: EngineConfig, memory: DragMemory) -> [Set<WindowID>] {
+        // Coming from another display, there is no spot here to trade.
+        guard case .move = interaction, config.mode != .stop, s.area.contains(s.start.center) else { return [] }
+        let covered = s.others.filter { id, r in
+            !s.fixed.contains(id) && (proposed.intersection(r)?.area ?? 0) >= 0.25 * min(r.area, proposed.area)
+                // Windows already under the dragged one have no spot to trade.
+                && (s.start.intersection(r)?.area ?? 0) < 0.25 * min(r.area, s.start.area)
+        }.keys.sorted()
+        var sets = covered.map { Set([$0]) }
+        if covered.count > 1 { sets.append(Set(covered)) }
+        let previous = memory.relocated
+        if !previous.isEmpty, !sets.contains(previous), previous.allSatisfy({ s.others[$0] != nil }) { sets.append(previous) }
+        return sets
+    }
 
-        // 4. On drop, if a neighbour couldn't get out of the way (screen edge,
-        //    minimum size), trim the dropped window instead so nothing overlaps.
-        if final {
-            var startTaken = false
-            for id in frames.keys.sorted() where crowds(active, frames[id]!, gap: config.gap) {
-                if let c = bestCut(of: active, by: frames[id]!, gap: config.gap, minSize: config.minSize) {
-                    active = c.1
-                } else if interaction == .move, !startTaken {
-                    // Dropped squarely on a window that has nowhere to go:
-                    // it takes the spot the dragged window came from.
-                    let spot = session.start
-                    let minSize = session.minSize(for: id, config: config)
-                    frames[id] = crowds(active, spot, gap: config.gap)
-                        ? (bestCut(of: spot, by: active, gap: config.gap, minSize: minSize)?.1 ?? spot) : spot
-                    startTaken = true
-                }
-            }
+    /// Fit the group into the drag-start frame, keeping its internal arrangement.
+    private static func relocatedFrames(_ s: DragSession, _ ids: Set<WindowID>) -> [WindowID: Rect] {
+        let rects = ids.compactMap { s.others[$0] }
+        guard let x0 = rects.map(\.minX).min(), let x1 = rects.map(\.maxX).max(),
+              let y0 = rects.map(\.minY).min(), let y1 = rects.map(\.maxY).max(), x1 > x0, y1 > y0 else { return [:] }
+        let sx = s.start.width / (x1 - x0), sy = s.start.height / (y1 - y0)
+        var out: [WindowID: Rect] = [:]
+        for id in ids {
+            guard let r = s.others[id] else { continue }
+            out[id] = Rect(x: s.start.minX + (r.minX - x0) * sx, y: s.start.minY + (r.minY - y0) * sy,
+                           width: r.width * sx, height: r.height * sy)
         }
-
-        return Resolution(active: active, frames: frames)
+        return out
     }
 
     // MARK: Edge following (resize)
@@ -316,7 +379,7 @@ public enum CollisionEngine {
         return out
     }
 
-    // MARK: Making room (move, and non-attached windows during resize)
+    // MARK: Checks
 
     /// True when `b` overlaps `a`, or sits closer to it than `gap`.
     public static func crowds(_ a: Rect, _ b: Rect, gap: Double) -> Bool {
@@ -324,114 +387,12 @@ public enum CollisionEngine {
         return a.minX - e < b.maxX && b.minX < a.maxX + e && a.minY - e < b.maxY && b.minY < a.maxY + e
     }
 
-    /// The side of `b` facing the dragged window: where it enters from.
-    static func preferredSide(for b: Rect, against a: Rect, interaction: Interaction) -> Side? {
-        // Penetration depth from each side; the shallowest is where it came in.
-        let fromLeft = a.maxX - b.minX, fromRight = b.maxX - a.minX
-        let fromTop = a.maxY - b.minY, fromBottom = b.maxY - a.minY
-        let options: [(Side, Double)] = [(.left, fromLeft), (.right, fromRight), (.top, fromTop), (.bottom, fromBottom)]
-        return options.min { $0.1 < $1.1 }?.0
-    }
-
-    /// `b` with one side cut back so it stays `gap` clear of `a`.
-    static func cut(_ b: Rect, side: Side, by a: Rect, gap: Double) -> Rect {
-        switch side {
-        case .left:
-            let x = a.maxX + gap
-            return Rect(x: x, y: b.minY, width: b.maxX - x, height: b.height)
-        case .right:
-            return Rect(x: b.minX, y: b.minY, width: (a.minX - gap) - b.minX, height: b.height)
-        case .top:
-            let y = a.maxY + gap
-            return Rect(x: b.minX, y: y, width: b.width, height: b.maxY - y)
-        case .bottom:
-            return Rect(x: b.minX, y: b.minY, width: b.width, height: (a.minY - gap) - b.minY)
-        }
-    }
-
-    /// The cut that keeps the most of `b` while respecting its minimum size.
-    static func bestCut(of b: Rect, by a: Rect, gap: Double, minSize: Size,
-                        preferred: Side? = nil) -> (Side, Rect)? {
-        let all: [Side] = [.left, .right, .top, .bottom]
-        let valid = all.map { ($0, cut(b, side: $0, by: a, gap: gap)) }
-            .filter { $0.1.width >= minSize.width - 0.01 && $0.1.height >= minSize.height - 0.01 }
-        if let p = preferred, let hit = valid.first(where: { $0.0 == p }) {
-            // Stick with the previous side unless another keeps far more of the window.
-            let best = valid.max { $0.1.area < $1.1.area }!
-            if hit.1.area >= best.1.area * 0.6 { return hit }
-            return best
-        }
-        return valid.max { $0.1.area < $1.1.area }
-    }
-
-    /// `b` translated away from `a` on `side`, kept inside the screen.
-    static func push(_ b: Rect, side: Side, from a: Rect, area: Rect, config: EngineConfig) -> Rect {
-        let inner = area.insetBy(config.edgePadding)
-        var r = b
-        switch side {
-        case .left: r.origin.x = max(b.minX, a.maxX + config.gap)
-        case .right: r.origin.x = min(b.minX, a.minX - config.gap - b.width)
-        case .top: r.origin.y = max(b.minY, a.maxY + config.gap)
-        case .bottom: r.origin.y = min(b.minY, a.minY - config.gap - b.height)
-        }
-        // Don't push past the screen edge (but don't pull in a window that already was past it).
-        r.origin.x = min(max(r.minX, min(inner.minX, b.minX)), max(inner.maxX, b.maxX) - r.width)
-        r.origin.y = min(max(r.minY, min(inner.minY, b.minY)), max(inner.maxY, b.maxY) - r.height)
-        return r
-    }
-
-    /// Clear `b` out of `a`'s way according to the neighbour mode.
-    static func makeRoom(for b: Rect, from a: Rect, preferred: Side?, minSize: Size, area: Rect,
-                         config: EngineConfig, acceptable: (Rect) -> Bool = { _ in true }) -> (Side, Rect)? {
-        let sides: [Side] = [.left, .right, .top, .bottom]
-        func pushOptions() -> [(Side, Rect)] {
-            sides.map { ($0, push(b, side: $0, from: a, area: area, config: config)) }
-                .filter { !crowds(a, $0.1, gap: config.gap) && acceptable($0.1) }
-        }
-        func bestPush() -> (Side, Rect)? {
-            let opts = pushOptions()
-            if let p = preferred, let hit = opts.first(where: { $0.0 == p }) { return hit }
-            // Smallest move wins.
-            return opts.min { distance($0.1, b) < distance($1.1, b) }
-        }
-        func pushThenCut() -> (Side, Rect)? {
-            // Push as far as the screen allows, then cut the rest.
-            let side = preferred ?? .left
-            let moved = push(b, side: side, from: a, area: area, config: config)
-            guard crowds(a, moved, gap: config.gap) else { return acceptable(moved) ? (side, moved) : nil }
-            let c = cut(moved, side: side, by: a, gap: config.gap)
-            if c.width >= minSize.width - 0.01 && c.height >= minSize.height - 0.01 && acceptable(c) { return (side, c) }
-            return nil
-        }
-
-        switch config.mode {
-        case .shrink:
-            if let c = bestCut(of: b, by: a, gap: config.gap, minSize: minSize, preferred: preferred) { return c }
-            return bestPush() ?? pushThenCut()
-        case .push:
-            if let p = bestPush() { return p }
-            if let pc = pushThenCut() { return pc }
-            return bestCut(of: b, by: a, gap: config.gap, minSize: minSize, preferred: preferred)
-        case .stop:
-            return nil
-        }
-    }
-
-    static func distance(_ a: Rect, _ b: Rect) -> Double {
-        abs(a.minX - b.minX) + abs(a.minY - b.minY)
-    }
-
-    // MARK: Stop mode
-
-    /// Shrink `a` so it clears every window in `others`, or return it
-    /// unchanged when it can't fit without going below the minimum size.
-    static func fitIntoFreeSpace(_ a: Rect, avoiding others: [Rect], session: DragSession, config: EngineConfig) -> Rect {
-        var r = a
-        for b in others.sorted(by: { ($0.minX, $0.minY) < ($1.minX, $1.minY) }) where crowds(b, r, gap: config.gap) {
-            guard let c = bestCut(of: r, by: b, gap: config.gap, minSize: config.minSize) else { return a }
-            r = c.1
-        }
-        return r
+    /// True when any two of these overlap by more than `tolerance` points both ways.
+    public static func anyOverlap(_ rects: [Rect], tolerance: Double = 0.5) -> Bool {
+        for i in rects.indices { for j in rects.indices where i < j {
+            if let o = rects[i].intersection(rects[j]), o.width > tolerance, o.height > tolerance { return true }
+        } }
+        return false
     }
 }
 

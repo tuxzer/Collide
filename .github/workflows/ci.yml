@@ -29,3 +29,23 @@ jobs:
         with:
           name: Collide
           path: build/Collide.zip
+
+  # Real windows, a simulated mouse and the real app. The macOS runners allow
+  # processes started from a workflow to control the computer.
+  e2e:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build app bundle
+        run: scripts/bundle.sh
+      - name: Drag real windows around
+        run: scripts/e2e.sh
+      # TEMPORARY: same test against the released app, for comparison
+      - name: Same test on v1.4.2
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/old && cd /tmp/old
+          curl -sSL -o c.zip https://github.com/tuxzer/collide/releases/download/v1.4.2/Collide-1.4.2.zip || true
+          ditto -x -k c.zip . && cd "$GITHUB_WORKSPACE" && scripts/e2e.sh /tmp/old/Collide.app
