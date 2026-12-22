@@ -6,7 +6,7 @@
 # be installed by the updater, and need the Accessibility permission again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-REPO=tuxzer/collide
+REPO=tuxzer/Collide
 DIR="$HOME/.collide-signing"
 P12="$DIR/collide-releases.p12"
 

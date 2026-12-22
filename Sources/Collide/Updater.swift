@@ -98,7 +98,7 @@ struct UpdateError: LocalizedError {
 
 /// The steps of an update, without any UI.
 enum UpdateInstaller {
-    static let feed = URL(string: "https://api.github.com/repos/tuxzer/collide/releases/latest")!
+    static let feed = URL(string: "https://api.github.com/repos/tuxzer/Collide/releases/latest")!
 
     static func latestRelease(from feed: URL) async throws -> AppRelease {
         let data = try await fetch(feed)

@@ -151,7 +151,7 @@ or turn on "Log Window Events to Console" in the menu and read them in Console.a
 
 ## Updates and releases
 
-Collide checks its [latest GitHub release](https://github.com/tuxzer/collide/releases/latest)
+Collide checks its [latest GitHub release](https://github.com/tuxzer/Collide/releases/latest)
 every six hours. With "Update automatically" on (Settings › General) it
 installs a new version after five idle minutes and reopens. You can also click
 "Update to …" in the popup. The repository has to be public for this to work.
