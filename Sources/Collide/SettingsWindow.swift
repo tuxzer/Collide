@@ -337,6 +337,7 @@ struct GeneralTab: View {
                     }
                     GroveCard(padding: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)) {
                         VStack(spacing: 0) {
+                            ToggleRow(title: "Make room for new windows", isOn: s.makeRoomForNewWindows)
                             ToggleRow(title: "Launch at login", isOn: s.launchAtLogin)
                             ToggleRow(title: "Suggest layouts in the menu bar", isOn: s.suggestLayouts)
                             ToggleRow(title: "Smooth animations", isOn: s.smoothAnimations, showDivider: false)

@@ -23,6 +23,15 @@ enum LayoutApplier {
         return Rect(x: r.minX, y: primaryHeight - r.maxY, width: r.width, height: r.height)
     }
 
+    /// Every display's full frame, in AX coordinates.
+    static var screenRects: [Rect] { NSScreen.screens.map { axRect($0.frame) } }
+
+    /// A window AeroSpace (or anything else) has parked off screen, e.g.
+    /// because it belongs to an inactive workspace. Never touch those.
+    static func isParked(_ frame: Rect, screens: [Rect]) -> Bool {
+        frame.isParkedOffscreen(screens: screens)
+    }
+
     /// The display to arrange: the one holding the focused window, else the
     /// one under the mouse, else the main one.
     static func context(tracker: WindowTracker) -> ScreenContext? {
@@ -43,7 +52,19 @@ enum LayoutApplier {
         let full = axRect(s.frame)
 
         let rank = Dictionary(store.focusOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        // Only windows really showing right now, at the frame the window
+        // server reports: windows on another macOS Space or parked in a
+        // corner by AeroSpace (inactive workspace) stay out of layouts, so
+        // applying one never drags them onto the current workspace.
+        let live = Dictionary(WindowServer.onScreen().map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
+        let screenRects = screens.map { axRect($0.frame) }
         let windows = store.managed
+            .compactMap { w -> WindowSnapshot? in
+                guard let f = live[w.id], !isParked(f, screens: screenRects) else { return nil }
+                var w = w
+                w.frame = f
+                return w
+            }
             .filter { $0.participatesInLayout && full.contains($0.frame.center) }
             .sorted { a, b in
                 let ra = rank[a.id] ?? Int.max, rb = rank[b.id] ?? Int.max
@@ -77,7 +98,7 @@ enum LayoutApplier {
         }
         let frames = LayoutMath.frames(for: preset, in: ctx.area, gap: settings.gap, edge: settings.edgePadding)
         let targets = zip(windows, frames).compactMap { w, f in tracker.element(for: w.id).map { ($0, f) } }
-        let moved = EnhancedUISuspender.around(targets.map(\.0)) {
+        let moved = EnhancedUI.around(targets.map(\.0)) {
             targets.filter { $0.0.setFrame($0.1) }.count
         }
         Log.info("applied \(preset.name) to \(moved) window(s) on \(ctx.name)")

@@ -43,6 +43,8 @@ public struct CollideSettings: Equatable, Codable, Sendable {
     public var snapStrength: Double = 55
     public var neighbourMode: NeighbourMode = .shrink
     public var collisionsEnabled = true
+    /// Fit newly opened windows in among the others.
+    public var makeRoomForNewWindows = true
     public var launchAtLogin = false
     public var suggestLayouts = true
     public var smoothAnimations = true
@@ -107,7 +109,7 @@ public struct CollideSettings: Equatable, Codable, Sendable {
 
     // Decode field by field so a missing key falls back to its default.
     private enum CodingKeys: String, CodingKey {
-        case gap, edgePadding, snapStrength, neighbourMode, collisionsEnabled, launchAtLogin, suggestLayouts,
+        case gap, edgePadding, snapStrength, neighbourMode, collisionsEnabled, makeRoomForNewWindows, launchAtLogin, suggestLayouts,
              smoothAnimations, customLayouts, selectedLayoutID, hiddenFromSuggestions, floatPopups,
              floatBelowSize, appRules, dragModifier, updateAutomatically
     }
@@ -120,6 +122,7 @@ public struct CollideSettings: Equatable, Codable, Sendable {
         snapStrength = (try? c.decode(Double.self, forKey: .snapStrength)) ?? d.snapStrength
         neighbourMode = (try? c.decode(NeighbourMode.self, forKey: .neighbourMode)) ?? d.neighbourMode
         collisionsEnabled = (try? c.decode(Bool.self, forKey: .collisionsEnabled)) ?? d.collisionsEnabled
+        makeRoomForNewWindows = (try? c.decode(Bool.self, forKey: .makeRoomForNewWindows)) ?? d.makeRoomForNewWindows
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         suggestLayouts = (try? c.decode(Bool.self, forKey: .suggestLayouts)) ?? d.suggestLayouts
         smoothAnimations = (try? c.decode(Bool.self, forKey: .smoothAnimations)) ?? d.smoothAnimations

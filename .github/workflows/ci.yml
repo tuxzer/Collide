@@ -32,3 +32,16 @@ jobs:
         with:
           name: Collide
           path: build/Collide.zip
+
+  # Real windows, a simulated mouse and the real app. The macOS runners allow
+  # processes started from a workflow to control the computer.
+  e2e:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build app bundle
+        run: scripts/bundle.sh
+      - name: Drag real windows around
+        run: scripts/e2e.sh
