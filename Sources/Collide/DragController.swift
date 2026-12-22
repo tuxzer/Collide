@@ -670,7 +670,9 @@ final class DragController {
         // From one zoomed window straight to another: start from how things
         // were before the first, so that is also where zooming out returns to.
         var base = frames
-        for (wid, f) in zoomedNow.flatMap({ zooms[$0]?.before }) ?? [:] where frames[wid] != nil { base[wid] = f }
+        if let zoomedNow, let zoom = zooms[zoomedNow] {
+            for (wid, f) in zoom.before where frames[wid] != nil { base[wid] = f }
+        }
         tracker.recheckGhost(id)
         guard let start = base[id], let screen = Self.screen(at: start.center) else { return carryOn(unfinished) }
         let windows = visibleWindows().map { WindowServer.Info(id: $0.id, pid: $0.pid, frame: base[$0.id] ?? $0.frame) }
