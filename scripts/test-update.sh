@@ -12,8 +12,9 @@ mkdir -p "$T/Applications"
 fail() { echo "FAILED: $*" >&2; exit 1; }
 version() { /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist"; }
 
+# Nothing marks this certificate as trusted, just like on a user's Mac.
 scripts/make-cert.sh "$T/test.p12"
-scripts/ci-import-cert.sh "$T/test.p12" "$T/cert.pem"
+scripts/ci-import-cert.sh "$T/test.p12"
 
 # publish <version> <identity>: a zip plus the JSON GitHub would answer with.
 publish() {
@@ -27,13 +28,6 @@ publish 0.0.1 "Collide Releases"
 publish 0.0.2 "Collide Releases"
 publish 0.0.3 -
 scripts/bundle.sh >/dev/null # leave the normal build behind
-
-# From here on the certificate is unknown to the machine, as it is on a user's Mac.
-# (Without the first line, macOS waits for someone to type a password.)
-sudo security authorizationdb write com.apple.trust-settings.admin allow 2>/dev/null
-sudo security remove-trusted-cert -d "$T/cert.pem"
-security list-keychains -d user -s login.keychain-db
-[ "$(security find-identity -v -p codesigning | grep -c "Collide Releases")" = 0 ] || fail "certificate is still trusted"
 
 ditto -x -k "$T/0.0.1/Collide-0.0.1.zip" "$T/Applications"
 
