@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CollideCore
 
 // End-to-end check: real windows, a simulated mouse, and a running Collide.
@@ -84,6 +85,16 @@ final class Driver {
         if looks > 0 { print("  info overlapping in \(overlapping) of \(looks) looks during the drag") }
         whileHeld()
         post(.leftMouseUp, b)
+    }
+
+    /// Press ⌃⌥ and a key.
+    private func shortcut(_ key: Int) {
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: down)
+            e?.flags = [.maskControl, .maskAlternate]
+            e?.post(tap: .cghidEventTap)
+            wait(0.05)
+        }
     }
 
     private func wait(_ s: Double) { usleep(useconds_t(s * 1_000_000)) }
@@ -230,6 +241,56 @@ final class Driver {
                 wait(1.6)
                 expectClear(apps, "after drag \(i + 1)")
             }
+        }
+
+        func expectFrames(_ apps: [TestApp], _ frames: [Rect], _ what: String) {
+            let now = apps.map(\.frame)
+            let ok = zip(now, frames).allSatisfy { $0?.isClose(to: $1, tolerance: 4) ?? false }
+            expect(ok, "\(what): \(now.map { $0.map { "\($0)" } ?? "gone" }.joined(separator: " "))")
+        }
+
+        scenario("Undo a drag and a layout",
+                 [("A", [], stack[0]), ("B", [], stack[1]), ("C", [], stack[2])]) { apps in
+            apps[0].send("front"); wait(0.4)
+            let start = apps.map { $0.frame! }
+            let a = titleBar(start[0])
+            drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y))
+            wait(1.5)
+            let dragged = apps.map { $0.frame! }
+            expect(!dragged[0].isClose(to: start[0], tolerance: 20), "the drag moved something")
+            shortcut(kVK_ANSI_5); wait(1) // Wide + row
+            expect(!apps[0].frame!.isClose(to: dragged[0], tolerance: 20), "the layout moved something")
+            shortcut(kVK_ANSI_Z); wait(1)
+            expectFrames(apps, dragged, "undo takes back the layout")
+            shortcut(kVK_ANSI_Z); wait(1)
+            expectFrames(apps, start, "undo takes back the drag")
+        }
+
+        scenario("Undo right after a drop", [("A", [], halves[0]), ("B", [], halves[1])]) { apps in
+            let start = apps.map { $0.frame! }
+            let a = titleBar(start[0])
+            drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y))
+            wait(0.15)
+            shortcut(kVK_ANSI_Z); wait(1.5)
+            expectFrames(apps, start, "everything is back")
+        }
+
+        scenario("Focus zoom", [("A", [], stack[0]), ("B", [], stack[1]), ("C", ["--step", "24"], stack[2])]) { apps in
+            let start = apps.map { $0.frame! }
+            apps[0].send("front"); wait(0.6)
+            shortcut(kVK_ANSI_F); wait(1.5)
+            expect(apps[0].frame!.width > w * 0.6, "the focused window grew")
+            expectClear(apps, "while zoomed")
+            expectOnScreen(apps)
+            apps[1].send("front"); wait(0.6)
+            shortcut(kVK_ANSI_F); wait(1.5)
+            expect(apps[1].frame!.width > w * 0.6 && apps[1].frame!.height > h * 0.6, "the zoom moved to another window")
+            expectClear(apps, "with the other one zoomed")
+            shortcut(kVK_ANSI_F); wait(1.5)
+            expectFrames(apps, start, "the same key puts everything back")
+            shortcut(kVK_ANSI_F); wait(0.1)
+            shortcut(kVK_ANSI_Z); wait(1.5)
+            expectFrames(apps, start, "undo puts it back too, even halfway")
         }
 
         print("\nA new window opens over a big one")

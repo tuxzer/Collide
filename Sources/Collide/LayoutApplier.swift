@@ -86,9 +86,11 @@ enum LayoutApplier {
     /// Places windows into the layout's slots. `order` (window ids, slot 0
     /// first) comes from the popup when you rearranged windows there;
     /// otherwise `slotOrder` decides. Windows beyond the slot count stay put.
+    /// `record` gets the frames before and after, for undo.
     @discardableResult
     static func apply(_ preset: LayoutPreset, order: [WindowID]? = nil, tracker: WindowTracker,
-                      settings: CollideSettings) -> Int {
+                      settings: CollideSettings,
+                      record: (_ before: [WindowID: Rect], _ after: [WindowID: Rect]) -> Void = { _, _ in }) -> Int {
         guard let ctx = context(tracker: tracker) else { return 0 }
         var windows = slotOrder(for: preset, in: ctx, settings: settings)
         if let order {
@@ -98,6 +100,9 @@ enum LayoutApplier {
         }
         let frames = LayoutMath.frames(for: preset, in: ctx.area, gap: settings.gap, edge: settings.edgePadding)
         let targets = zip(windows, frames).compactMap { w, f in tracker.element(for: w.id).map { ($0, f) } }
+        let placed = Array(zip(windows, frames))
+        record(Dictionary(uniqueKeysWithValues: placed.map { ($0.0.id, $0.0.frame) }),
+               Dictionary(uniqueKeysWithValues: placed.map { ($0.0.id, $0.1) }))
         let moved = EnhancedUI.around(targets.map(\.0)) {
             targets.filter { $0.0.setFrame($0.1) }.count
         }

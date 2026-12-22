@@ -289,6 +289,14 @@ struct ToggleRow: View {
 struct GeneralTab: View {
     @EnvironmentObject var store: SettingsStore
 
+    private var neighbourDetail: String {
+        switch store.settings.neighbourMode {
+        case .shrink: "They get smaller to make room, and only move once they can't shrink any more."
+        case .push: "They keep their size and slide out of the way, as long as there's space."
+        case .stop: "They never change. The window you drop goes to the nearest free spot."
+        }
+    }
+
     var body: some View {
         let s = $store.settings
         VStack(alignment: .leading, spacing: 20) {
@@ -310,10 +318,12 @@ struct GeneralTab: View {
                                 .font(.system(size: 12)).foregroundStyle(Grove.muted)
                             }
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("When a dragged window meets a neighbour").font(.system(size: 14, weight: .semibold))
+                                Text("When you drag a window into others, they").font(.system(size: 14, weight: .semibold))
                                 GroveSegmented(selection: s.neighbourMode, options: [
-                                    (.shrink, "Shrink it"), (.push, "Push it"), (.stop, "Stop at edge"),
+                                    (.shrink, "Shrink"), (.push, "Move aside"), (.stop, "Stay put"),
                                 ])
+                                Text(neighbourDetail).font(.system(size: 13)).foregroundStyle(Grove.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
@@ -703,6 +713,8 @@ struct ShortcutsTab: View {
             ("Open Collide menu", ["⌃", "⌥", "Space"]),
             ("Apply suggested layout", ["⌃", "⌥", "Return"]),
             ("Apply layout 1 to 9", ["⌃", "⌥", "1–9"]),
+            ("Undo the last move or layout", ["⌃", "⌥", "Z"]),
+            ("Zoom the current window, or put it back", ["⌃", "⌥", "F"]),
             ("Toggle collisions", ["⌃", "⌥", "C"]),
             ("Swap two windows", [m, "drag"]),
         ]
