@@ -30,9 +30,23 @@ jobs:
       - name: Set version from tag
         run: |
           VERSION="${TAG#v}"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" Resources/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" Resources/Info.plist
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "COLLIDE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "COLLIDE_BUILD=${{ github.run_number }}" >> "$GITHUB_ENV"
+      # Every release needs the same signature: the updater refuses anything
+      # else, and macOS would ask for the Accessibility permission again.
+      - name: Load signing certificate
+        env:
+          SIGNING_P12: ${{ secrets.COLLIDE_SIGNING_P12 }}
+        run: |
+          if [ -z "$SIGNING_P12" ]; then
+            echo "::error::The COLLIDE_SIGNING_P12 secret is missing. Run scripts/setup-signing.sh on your Mac once."
+            exit 1
+          fi
+          echo "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          scripts/ci-import-cert.sh "$RUNNER_TEMP/signing.p12"
+          rm "$RUNNER_TEMP/signing.p12"
+          echo "COLLIDE_SIGN_IDENTITY=Collide Releases" >> "$GITHUB_ENV"
       - name: Build app bundle
         run: scripts/bundle.sh
       - name: Zip app

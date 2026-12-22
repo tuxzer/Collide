@@ -48,6 +48,7 @@ public struct CollideSettings: Equatable, Codable, Sendable {
     public var launchAtLogin = false
     public var suggestLayouts = true
     public var smoothAnimations = true
+    public var updateAutomatically = true
 
     // Layouts
     public var customLayouts: [LayoutPreset] = LayoutLibrary.starterCustom
@@ -110,7 +111,7 @@ public struct CollideSettings: Equatable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case gap, edgePadding, snapStrength, neighbourMode, collisionsEnabled, makeRoomForNewWindows, launchAtLogin, suggestLayouts,
              smoothAnimations, customLayouts, selectedLayoutID, hiddenFromSuggestions, floatPopups,
-             floatBelowSize, appRules, dragModifier
+             floatBelowSize, appRules, dragModifier, updateAutomatically
     }
 
     public init(from decoder: Decoder) throws {
@@ -125,6 +126,7 @@ public struct CollideSettings: Equatable, Codable, Sendable {
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         suggestLayouts = (try? c.decode(Bool.self, forKey: .suggestLayouts)) ?? d.suggestLayouts
         smoothAnimations = (try? c.decode(Bool.self, forKey: .smoothAnimations)) ?? d.smoothAnimations
+        updateAutomatically = (try? c.decode(Bool.self, forKey: .updateAutomatically)) ?? d.updateAutomatically
         customLayouts = (try? c.decode([LayoutPreset].self, forKey: .customLayouts)) ?? d.customLayouts
         selectedLayoutID = (try? c.decode(String.self, forKey: .selectedLayoutID)) ?? d.selectedLayoutID
         hiddenFromSuggestions = (try? c.decode(Set<String>.self, forKey: .hiddenFromSuggestions)) ?? d.hiddenFromSuggestions

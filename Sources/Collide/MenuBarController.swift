@@ -9,6 +9,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let item: NSStatusItem
     private let tracker: WindowTracker
     private let store: SettingsStore
+    private let updater: Updater
     private let diagnostics = NSMenu()
     private let panel = PopupPanel()
     private var monitors: [Any] = []
@@ -16,9 +17,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     var openSettings: ((SettingsTab?) -> Void)?
 
-    init(tracker: WindowTracker, store: SettingsStore) {
+    init(tracker: WindowTracker, store: SettingsStore, updater: Updater) {
         self.tracker = tracker
         self.store = store
+        self.updater = updater
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         if let button = item.button {
@@ -69,7 +71,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             openLayouts: { [weak self] in self?.closePopup(); self?.openSettings?(.layouts) },
             openSettings: { [weak self] in self?.closePopup(); self?.openSettings?(nil) },
             grantAccess: { [weak self] in self?.closePopup(); AccessibilityPermission.request(); PrivacyPane.accessibility.open() },
-            quit: { NSApp.terminate(nil) })
+            quit: { NSApp.terminate(nil) },
+            updateVersion: updater.available.map { "\($0.version)" },
+            installUpdate: { [weak self] in self?.installUpdate() })
         let host = NSHostingView(rootView: view)
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
@@ -85,6 +89,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         panel.orderFrontRegardless()
         panel.makeKey()
         installMonitors()
+    }
+
+    /// Collide restarts when this works; if it doesn't, Settings says why.
+    private func installUpdate() {
+        closePopup()
+        Task {
+            await updater.install()
+            openSettings?(.general)
+        }
     }
 
     func closePopup() {
