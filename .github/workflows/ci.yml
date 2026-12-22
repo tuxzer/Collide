@@ -33,6 +33,7 @@ jobs:
   # Real windows, a simulated mouse and the real app. The macOS runners allow
   # processes started from a workflow to control the computer.
   e2e:
+    if: github.event_name == 'pull_request'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -41,12 +42,3 @@ jobs:
         run: scripts/bundle.sh
       - name: Drag real windows around
         run: scripts/e2e.sh
-      # TEMPORARY: same test against the released app, for comparison
-      - name: Same test on v1.4.2
-        if: always()
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p /tmp/old && gh release download v1.4.2 -D /tmp/old -p '*.zip' && ditto -x -k /tmp/old/*.zip /tmp/old
-          scripts/e2e.sh /tmp/old/Collide.app
