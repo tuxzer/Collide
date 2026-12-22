@@ -30,6 +30,8 @@ Sources/
     Window.swift        WindowID, WindowSnapshot, WindowKind (managed | ghost)
     GhostClassifier     Decides which windows never collide
     Collision.swift     The collision engine (drag start + current frame -> neighbour frames), swap
+    Separation.swift    The solver under it: closest arrangement with no overlaps
+    Visibility.swift    Which windows are buried and stay out of a drag
     Snapping.swift      Soft snapping to layout slots, screen edges and neighbours
     WindowStore         Event-sourced window list: WindowEvent in, WindowChange out
   Collide/            The macOS app (AppKit + Accessibility).
@@ -41,9 +43,11 @@ Sources/
     SettingsWindow      Grove settings: General, Layouts, Permissions, Windows, Shortcuts
     SettingsStore       Persists CollideSettings (UserDefaults JSON), launch at login
     LayoutApplier       Moves windows into a layout
-    DragController      Mouse monitor: live collisions during drags, snap preview, drop animation
+    DragController      Drags from press to settled result, new windows, snap preview, animation
+    WindowMover         Moves windows, one queue per app, and checks they arrived
     HotKeys             Global ⌃⌥ shortcuts (Carbon, no permission needed)
     Theme               Grove colours, grain, controls, layout previews, menu bar icon
+  CollideE2E/         End-to-end test: test windows and a simulated mouse
 ```
 
 `CollideCore` also holds `Layouts.swift` (presets, layout maths, suggestions)
@@ -75,32 +79,42 @@ animations, drag modifier, per-app rules and float size.
 
 ### How collisions work
 
-`DragController` watches the mouse. On mouse-down it records the window under
-the pointer and every managed window on that display. While the button is
-held it reads the dragged window's frame (up to ~90 times a second) and asks
-`CollisionEngine.resolve` where the neighbours should be. The engine is a pure
-function of *(frames at drag start, current dragged frame)*, so dragging back
-restores neighbours exactly and nothing drifts.
+`DragController` runs a drag in steps:
 
-- **Resize:** the dragged edge works like a divider. Windows across it
-  follow (shrink when you grow, grow when you shrink), and windows on your
-  side that line up with it (the other half of a stack) move their edge too,
-  so nothing slides over anything. Everything stops at a minimum size; on
-  drop the dragged window is trimmed if a neighbour couldn't shrink further.
-  Apps that size in steps (terminals) get their rounding on the far edge, so
-  the gap you see stays even.
-- **Move:** anything the window covers, or sits closer than the gap, is cut
-  back on the side facing it (keeping the most area). A side, once picked,
-  sticks while you keep dragging so neighbours don't flicker. Windows too small
-  to cut are pushed instead. Push mode prefers moving to shrinking; stop mode
-  leaves neighbours alone and fits the dropped window into the free space.
-- **Drop:** `Snapper` settles the window into a nearby layout slot (halves,
-  half + stack, quarters, half + three-stack; shown as a green preview while
-  dragging) or pulls its edges onto nearby screen edges and neighbours, scaled
-  by the snapping slider. Then everything eases into place.
+1. **Press.** Note where every visible window is.
+2. **Identify.** The window near the pointer whose frame starts changing is
+   the one being dragged. (Hit-testing isn't enough: macOS lets you grab an
+   edge from a few points outside the window.)
+3. **Collide.** Up to 90 times a second, read its live frame from the window
+   server and ask `CollisionEngine.resolve` where everything else should be.
+4. **Drop.** Snap, resolve once more, animate into place.
+5. **Settle.** Read back where windows really are. If an app refused a size or
+   macOS moved something, resolve again from the real frames.
+
+**The engine** is a function of *(frames at drag start, current dragged
+frame)*, so dragging back restores neighbours and nothing drifts. It decides
+what each window would like, then `Separator` finds the closest arrangement
+where nothing overlaps: every pair of windows gets a relation (left of, above,
+...), each axis is solved exactly for those relations, and pairs are flipped
+while that disturbs the windows less.
+
+- **Resize:** the dragged edge is a divider. Windows across it follow, and so
+  do windows lined up with it on your side (the other half of a stack).
+- **Move:** windows in the way shrink to their minimum, then get pushed, and
+  pushes pass along. Cover enough of a window (or a whole stack) and it takes
+  the spot you came from. Push mode moves before shrinking; stop mode only
+  moves the dropped window.
+- **Squeezed windows grow back** when the window that squeezed them moves away or closes.
+- **New windows** share the space with whatever they open on top of
+  (Settings › General › Make room for new windows).
+- **Left alone:** windows buried behind others, on other Spaces, or parked by AeroSpace.
+- **Snapping:** `Snapper` settles a drop into a nearby layout slot (green
+  preview) or onto nearby edges, scaled by the snapping slider.
 - **⌥ drag** onto a window swaps the two. The modifier is configurable and can be pressed mid-drag.
-- Apps that refuse to shrink below some size are remembered, and the engine
-  pushes their windows instead next time.
+
+**`WindowMover`** talks to each app on its own queue and only sends the newest
+target, so a slow app can't hold up the drag. It checks that windows arrived,
+retries, and reports sizes apps refuse.
 
 ### Ghost windows
 
@@ -120,6 +134,7 @@ Per-app overrides live in `GhostRules` and will be exposed in settings.
 
 ```sh
 swift test                 # CollideCore unit tests
+scripts/e2e.sh             # drags real windows (after bundle.sh; takes over the mouse)
 scripts/bundle.sh          # builds build/Collide.app
 open build/Collide.app
 ```

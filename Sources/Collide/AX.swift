@@ -32,11 +32,6 @@ extension AXUIElement {
         return (v as! AXValue)
     }
 
-    func isSettable(_ attribute: String) -> Bool {
-        var settable = DarwinBoolean(false)
-        return AXUIElementIsAttributeSettable(self, attribute as CFString, &settable) == .success && settable.boolValue
-    }
-
     var windowID: WindowID? {
         var id = CGWindowID(0)
         guard _AXUIElementGetWindow(self, &id) == .success, id != 0 else { return nil }
@@ -59,8 +54,7 @@ extension AXUIElement {
     }
 
     /// Move + resize. Size is set before and after the move so the window
-    /// isn't clamped by the screen edge at its old position. The collision
-    /// engine (step 2) will drive windows through this.
+    /// isn't clamped by the screen edge at its old position.
     @discardableResult
     func setFrame(_ r: Rect) -> Bool {
         var size = CGSize(width: r.width, height: r.height)
@@ -78,38 +72,37 @@ extension AXUIElement {
         AXUIElementSetAttributeValue(self, kAXPositionAttribute as CFString, v)
     }
 
-    /// Like `setFrame`, for a window whose edge has to land exactly (a
-    /// neighbour that follows a dragged edge). Some apps only take sizes in
-    /// steps (terminals size by character cells), so the size they settle on
-    /// can be a few points off. When that happens the window is moved so the
-    /// edge that changed (compared with `from`) sits exactly where asked and
-    /// the rounding goes to the far edge, which keeps the gap to the window
-    /// being dragged even. Returns where the window really is.
-    @discardableResult
-    func setFrame(_ r: Rect, from: Rect) -> Rect {
-        setFrame(r)
-        guard abs(r.width - from.width) > 0.5 || abs(r.height - from.height) > 0.5,
-              let actual = frame else { return r }
-        // Big differences are a minimum size, not rounding: leave those to the engine.
-        let dw = actual.width - r.width, dh = actual.height - r.height
-        guard abs(dw) > 0.5 || abs(dh) > 0.5, abs(dw) < 40, abs(dh) < 40 else { return actual }
-        var x = r.minX, y = r.minY
-        let movedLeft = abs(r.minX - from.minX) > 0.5, movedRight = abs(r.maxX - from.maxX) > 0.5
-        let movedTop = abs(r.minY - from.minY) > 0.5, movedBottom = abs(r.maxY - from.maxY) > 0.5
-        if movedRight && !movedLeft { x = r.maxX - actual.width }
-        if movedBottom && !movedTop { y = r.maxY - actual.height }
-        let placed = Rect(x: x, y: y, width: actual.width, height: actual.height)
-        if abs(x - actual.minX) > 0.5 || abs(y - actual.minY) > 0.5 { setPosition(placed.origin) }
-        return placed
+    func setSize(_ size: Size) {
+        var cg = CGSize(width: size.width, height: size.height)
+        guard let v = AXValueCreate(.cgSize, &cg) else { return }
+        AXUIElementSetAttributeValue(self, kAXSizeAttribute as CFString, v)
     }
 
-    func traits(bundleID: String?) -> WindowTraits {
-        let size = frame?.size ?? .zero
+    /// `setFrame` with as few calls as possible, for live updates. Shrinks
+    /// before moving and moves before growing, so the window doesn't cover
+    /// its neighbours on the way.
+    func place(_ r: Rect, from: Rect) {
+        let moves = abs(r.minX - from.minX) > 0.25 || abs(r.minY - from.minY) > 0.25
+        let grows = r.width > from.width + 0.25 || r.height > from.height + 0.25
+        let shrinks = r.width < from.width - 0.25 || r.height < from.height - 0.25
+        if shrinks || (grows && !moves) { setSize(r.size) }
+        if moves {
+            setPosition(r.origin)
+            if grows { setSize(r.size) }
+        }
+    }
+
+    /// What the classifier needs, or nil when the app didn't answer. A busy
+    /// or still-launching app must not be mistaken for one with odd windows.
+    func traits(bundleID: String?) -> WindowTraits? {
+        guard let role, let subrole, let size = frame?.size else { return nil }
+        var settable = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(self, kAXSizeAttribute as CFString, &settable) == .success else { return nil }
         return WindowTraits(
             role: role,
             subrole: subrole,
             size: size,
-            isResizable: isSettable(kAXSizeAttribute),
+            isResizable: settable.boolValue,
             isModal: isModal,
             hasFullScreenButton: element("AXFullScreenButton") != nil,
             hasMinimizeButton: element(kAXMinimizeButtonAttribute) != nil,
@@ -123,41 +116,31 @@ extension AXUIElement {
 /// make is animated by the app and arrives late or half-applied, so windows
 /// lag behind and land in the wrong place. Window managers (Rectangle, yabai,
 /// AeroSpace) switch it off while moving windows and back on afterwards.
-@MainActor
-final class EnhancedUISuspender {
+enum EnhancedUI {
     private static let attribute = "AXEnhancedUserInterface" as CFString
-    private var suspended: [pid_t: AXUIElement] = [:]
-    private var checked: Set<pid_t> = []
 
-    /// Switch it off for `pid` (once per suspension) if the app has it on.
-    func suspend(_ pid: pid_t) {
-        guard checked.insert(pid).inserted else { return }
+    /// Switch it off. Returns the app to switch back on, or nil if it wasn't on.
+    static func turnOff(_ pid: pid_t) -> AXUIElement? {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, Self.attribute, &value) == .success,
-              (value as? NSNumber)?.boolValue == true else { return }
-        AXUIElementSetAttributeValue(app, Self.attribute, kCFBooleanFalse)
-        suspended[pid] = app
+        guard app.bool(attribute as String) == true else { return nil }
+        AXUIElementSetAttributeValue(app, attribute, kCFBooleanFalse)
+        return app
     }
 
-    func suspend(windowOf element: AXUIElement) {
-        var pid: pid_t = 0
-        if AXUIElementGetPid(element, &pid) == .success { suspend(pid) }
-    }
-
-    /// Put everything back the way the apps had it.
-    func resumeAll() {
-        for app in suspended.values { AXUIElementSetAttributeValue(app, Self.attribute, kCFBooleanTrue) }
-        suspended.removeAll()
-        checked.removeAll()
+    static func turnOn(_ app: AXUIElement) {
+        AXUIElementSetAttributeValue(app, attribute, kCFBooleanTrue)
     }
 
     /// Run `body` with enhanced UI off for every window it moves.
     static func around<T>(_ elements: [AXUIElement], _ body: () -> T) -> T {
-        let s = EnhancedUISuspender()
-        for e in elements { s.suspend(windowOf: e) }
-        defer { s.resumeAll() }
+        var pids: Set<pid_t> = []
+        for e in elements {
+            var pid: pid_t = 0
+            if AXUIElementGetPid(e, &pid) == .success { pids.insert(pid) }
+        }
+        let apps = pids.compactMap(turnOff)
+        defer { apps.forEach(turnOn) }
         return body()
     }
 }
