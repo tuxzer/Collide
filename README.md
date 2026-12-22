@@ -149,6 +149,23 @@ or turn on "Log Window Events to Console" in the menu and read them in Console.a
 - Hidden apps' windows are treated like minimised ones (out of the layout).
 - Only regular (Dock) apps are tracked; menu bar utilities' popovers are ignored.
 
+## Updates and releases
+
+Collide checks its [latest GitHub release](https://github.com/tuxzer/collide/releases/latest)
+every six hours. With "Update automatically" on (Settings › General) it
+installs a new version after five idle minutes and reopens. You can also click
+"Update to …" in the popup. The repository has to be public for this to work.
+
+An update is only installed if it's signed with the same certificate as the
+running app. That also keeps the Accessibility permission across updates.
+
+- **Once, before the first release:** run `scripts/setup-signing.sh` on your Mac.
+  It makes the certificate and saves it as the `COLLIDE_SIGNING_P12` secret.
+  Keep a backup of `~/.collide-signing`.
+- **Each release:** add `docs/releases/vX.Y.Z.md`, then run Actions › Release
+  with the tag.
+- `scripts/test-update.sh` runs a full update in CI, including the permission.
+
 ## Logo
 
 `Design/logo-1024.png`: two rounded windows merging, on a pastel forest-green
