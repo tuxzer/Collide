@@ -34,11 +34,15 @@ struct AppActions {
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private let store: SettingsStore
+    private let updater: Updater
     private let ui = SettingsUIState()
     private let actions: AppActions
 
-    init(store: SettingsStore, actions: AppActions) {
+    var isVisible: Bool { window?.isVisible == true }
+
+    init(store: SettingsStore, updater: Updater, actions: AppActions) {
         self.store = store
+        self.updater = updater
         self.actions = actions
     }
 
@@ -48,6 +52,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             let root = SettingsView(actions: actions)
                 .environmentObject(store)
                 .environmentObject(ui)
+                .environmentObject(updater)
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 692),
                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
@@ -289,27 +294,30 @@ struct GeneralTab: View {
         VStack(alignment: .leading, spacing: 20) {
             TabHeader(title: "General", subtitle: "How windows meet, move and make room for each other.")
             HStack(alignment: .top, spacing: 20) {
-                GroveCard {
-                    VStack(alignment: .leading, spacing: 18) {
-                        SliderRow(title: "Window gap", value: s.gap, range: 0...40,
-                                  valueText: "\(Int(store.settings.gap)) px")
-                        SliderRow(title: "Screen edge padding", value: s.edgePadding, range: 0...40,
-                                  valueText: "\(Int(store.settings.edgePadding)) px")
-                        VStack(alignment: .leading, spacing: 4) {
-                            SliderRow(title: "Layout snapping", value: s.snapStrength, range: 0...100,
-                                      valueText: store.settings.snapLabel)
-                            HStack {
-                                Text("Loose, mostly free"); Spacer(); Text("Firm, near tiling")
+                VStack(spacing: 16) {
+                    GroveCard {
+                        VStack(alignment: .leading, spacing: 18) {
+                            SliderRow(title: "Window gap", value: s.gap, range: 0...40,
+                                      valueText: "\(Int(store.settings.gap)) px")
+                            SliderRow(title: "Screen edge padding", value: s.edgePadding, range: 0...40,
+                                      valueText: "\(Int(store.settings.edgePadding)) px")
+                            VStack(alignment: .leading, spacing: 4) {
+                                SliderRow(title: "Layout snapping", value: s.snapStrength, range: 0...100,
+                                          valueText: store.settings.snapLabel)
+                                HStack {
+                                    Text("Loose, mostly free"); Spacer(); Text("Firm, near tiling")
+                                }
+                                .font(.system(size: 12)).foregroundStyle(Grove.muted)
                             }
-                            .font(.system(size: 12)).foregroundStyle(Grove.muted)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("When a dragged window meets a neighbour").font(.system(size: 14, weight: .semibold))
-                            GroveSegmented(selection: s.neighbourMode, options: [
-                                (.shrink, "Shrink it"), (.push, "Push it"), (.stop, "Stop at edge"),
-                            ])
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("When a dragged window meets a neighbour").font(.system(size: 14, weight: .semibold))
+                                GroveSegmented(selection: s.neighbourMode, options: [
+                                    (.shrink, "Shrink it"), (.push, "Push it"), (.stop, "Stop at edge"),
+                                ])
+                            }
                         }
                     }
+                    UpdateCard()
                 }
                 .frame(maxWidth: .infinity)
                 .layoutPriority(1.15)
@@ -336,6 +344,43 @@ struct GeneralTab: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+struct UpdateCard: View {
+    @EnvironmentObject var store: SettingsStore
+    @EnvironmentObject var updater: Updater
+
+    private var detail: String {
+        switch updater.status {
+        case .checking: "Checking for updates…"
+        case .installing: "Installing, Collide will reopen in a moment…"
+        case .failed(let message): message
+        case .upToDate: "You have the latest version."
+        case .idle: updater.available.map { "Version \($0.version) is available." } ?? "Updates come from GitHub."
+        }
+    }
+
+    var body: some View {
+        GroveCard(padding: EdgeInsets(top: 6, leading: 18, bottom: 12, trailing: 18)) {
+            VStack(spacing: 10) {
+                ToggleRow(title: "Update automatically", isOn: $store.settings.updateAutomatically)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Collide \(updater.currentVersion)").font(.system(size: 14, weight: .semibold))
+                        Text(detail).font(.system(size: 13)).foregroundStyle(Grove.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    SmallButton(title: updater.available == nil ? "Check now" : "Update") {
+                        Task {
+                            if updater.available == nil { await updater.check() } else { await updater.install() }
+                        }
+                    }
+                    .disabled(updater.status == .checking || updater.status == .installing)
+                }
             }
         }
     }

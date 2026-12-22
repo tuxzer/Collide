@@ -52,6 +52,9 @@ struct PopupView: View {
     var openSettings: () -> Void
     var grantAccess: () -> Void
     var quit: () -> Void
+    /// Set when a newer release is ready to install.
+    var updateVersion: String?
+    var installUpdate: () -> Void = {}
 
     @State private var pickID: String?
     @State private var applied = false
@@ -106,6 +109,13 @@ struct PopupView: View {
             }
             Rectangle().fill(Grove.paperDivider).frame(height: 1).padding(.top, 14).padding(.bottom, 8)
             HStack(spacing: 4) {
+                if let updateVersion {
+                    Button("Update to \(updateVersion)", action: installUpdate)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Grove.accentDeep)
+                        .help("Installs the new version and reopens Collide")
+                }
                 Spacer()
                 IconButton(symbol: "square.grid.2x2", help: "All layouts", action: openLayouts)
                 IconButton(symbol: "gearshape", help: "Settings (⌘,)", action: openSettings)

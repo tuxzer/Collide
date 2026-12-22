@@ -14,13 +14,14 @@ enum Snapshots {
 
         let store = SettingsStore()
         let ui = SettingsUIState()
+        let updater = Updater(store: store)
         let actions = AppActions(applyLayout: { _ in }, captureCurrentLayout: { nil }, runningApps: {
             [(bundleID: "com.apple.Safari", name: "Safari"), (bundleID: "com.apple.dt.Xcode", name: "Xcode"),
              (bundleID: "us.zoom.xos", name: "Zoom")]
         })
         for tab in SettingsTab.allCases {
             ui.tab = tab
-            let view = SettingsView(actions: actions).environmentObject(store).environmentObject(ui)
+            let view = SettingsView(actions: actions).environmentObject(store).environmentObject(ui).environmentObject(updater)
             render(view, size: NSSize(width: 1040, height: 692), to: dir.appendingPathComponent("settings-\(tab.rawValue).png"))
         }
         let model = PopupModel(windowCount: 5, screenName: "Studio Display",
@@ -41,7 +42,8 @@ enum Snapshots {
                                 windows: [PopupWindow(id: 1, app: "Safari", title: "Apple Developer")],
                                 layouts: LayoutSuggester.suggestions(for: 1, from: store.settings.allLayouts),
                                 currentLayoutID: nil, slotOrders: [:], isSuggestion: true, accessibilityGranted: true)
-        let singlePopup = PopupView(model: single, apply: { _, _ in true }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {})
+        let singlePopup = PopupView(model: single, apply: { _, _ in true }, openLayouts: {}, openSettings: {}, grantAccess: {}, quit: {},
+                                    updateVersion: "9.9.9")
             .background(Color(hex: 0xD8D3C4))
         render(singlePopup, size: nil, to: dir.appendingPathComponent("popup-single-window.png"))
 

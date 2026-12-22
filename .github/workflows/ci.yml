@@ -17,6 +17,8 @@ jobs:
         run: scripts/bundle.sh
       - name: Zip app
         run: ditto -c -k --keepParent build/Collide.app build/Collide.zip
+      - name: Test updating from one version to the next
+        run: scripts/test-update.sh
       - name: Render UI snapshots
         run: build/Collide.app/Contents/MacOS/Collide --snapshot build/snapshots
       - name: Upload UI snapshots

@@ -15,6 +15,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Collide"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+if [ -n "${COLLIDE_VERSION:-}" ]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $COLLIDE_VERSION" \
+    -c "Set :CFBundleVersion ${COLLIDE_BUILD:-1}" "$APP/Contents/Info.plist"
+fi
 
 # App icon from the logo PNG.
 if [ -f Design/logo-1024.png ]; then

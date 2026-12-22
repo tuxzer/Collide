@@ -7,7 +7,7 @@ import CollideCore
 enum CollideApp {
     static func main() {
         let app = NSApplication.shared
-        if Snapshots.runIfRequested() { return }
+        if Snapshots.runIfRequested() || UpdateCommand.runIfRequested() { return }
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory) // menu bar only, no Dock icon
@@ -20,6 +20,7 @@ enum CollideApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let tracker = WindowTracker()
     let store = SettingsStore()
+    private lazy var updater = Updater(store: store)
     private lazy var drags = DragController(tracker: tracker, store: store)
     private var menuBar: MenuBarController?
     private var settingsWindow: SettingsWindowController?
@@ -36,9 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.menuBar?.refresh()
         }
 
-        let menuBar = MenuBarController(tracker: tracker, store: store)
+        let menuBar = MenuBarController(tracker: tracker, store: store, updater: updater)
         self.menuBar = menuBar
-        let settingsWindow = SettingsWindowController(store: store, actions: AppActions(
+        let settingsWindow = SettingsWindowController(store: store, updater: updater, actions: AppActions(
             applyLayout: { [weak self] l in self?.menuBar?.apply(l) },
             captureCurrentLayout: { [weak self] in
                 guard let self else { return nil }
@@ -52,7 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.settingsWindow = settingsWindow
         menuBar.openSettings = { [weak settingsWindow] tab in settingsWindow?.show(tab: tab) }
         registerHotKeys()
+        updater.canRestart = { [weak self] in
+            self?.settingsWindow?.isVisible != true && self?.menuBar?.isPopupOpen != true
+        }
+        updater.start()
 
+        Log.info("Collide \(updater.currentVersion), accessibility \(AccessibilityPermission.isGranted ? "granted" : "not granted")")
         if AccessibilityPermission.isGranted {
             tracker.start()
             drags.start()
