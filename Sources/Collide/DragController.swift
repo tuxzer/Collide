@@ -181,7 +181,17 @@ final class DragController {
         interrupted = unfinished
         guard settings.collisionsEnabled, tracker.isRunning else { return }
         for (id, t) in learnedAt where now - t > 120 { learnedAt[id] = nil; learnedMinSizes[id] = nil }
-        press = Press(point: p, windows: visibleWindows())
+        press = Press(point: p, windows: visibleWindows().map { startFrame($0, pressedAt: p) })
+    }
+
+    /// On a busy Mac the press can reach us late, with the window already a
+    /// few points along. The tracker still knows where it was before that.
+    private func startFrame(_ w: WindowServer.Info, pressedAt p: Point) -> WindowServer.Info {
+        let mouse = Self.axPoint(nil)
+        let late = max(abs(mouse.x - p.x), abs(mouse.y - p.y))
+        guard late > 0.5, w.frame.insetBy(-14 - late).contains(p),
+              let known = tracker.store[w.id]?.frame, known.isClose(to: w.frame, tolerance: late + 1) else { return w }
+        return WindowServer.Info(id: w.id, pid: w.pid, frame: known)
     }
 
     /// Windows really on screen right now, front to back. The tracker's store
@@ -565,7 +575,8 @@ final class DragController {
             var before = start
             if let old = squeezed[id], old.by == by, start.isClose(to: old.now, tolerance: 3) { before = old.before }
             let isSmaller = f.width < before.width - 2 || f.height < before.height - 2
-            let isInside = before.insetBy(-3).intersection(f)?.isClose(to: f, tolerance: 0.01) ?? false
+            // Making room can also nudge it a little past where it was.
+            let isInside = (before.intersection(f)?.area ?? 0) >= 0.9 * f.area
             squeezed[id] = s.remembersSqueeze && isSmaller && isInside ? (now: f, before: before, by: by) : nil
         }
     }
