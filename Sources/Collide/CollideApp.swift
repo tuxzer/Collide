@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.menuBar?.refresh()
         }
 
-        let menuBar = MenuBarController(tracker: tracker, store: store, updater: updater)
+        let menuBar = MenuBarController(tracker: tracker, store: store, updater: updater, drags: drags)
         self.menuBar = menuBar
         let settingsWindow = SettingsWindowController(store: store, updater: updater, actions: AppActions(
             applyLayout: { [weak self] l in self?.menuBar?.apply(l) },
@@ -76,6 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keys.register(keyCode: kVK_Space) { [weak self] in self?.menuBar?.togglePopup() }
         keys.register(keyCode: kVK_Return) { [weak self] in self?.menuBar?.applySuggested() }
         keys.register(keyCode: kVK_ANSI_C) { [weak self] in self?.store.settings.collisionsEnabled.toggle() }
+        keys.register(keyCode: kVK_ANSI_Z) { [weak self] in self?.drags.undo() }
+        keys.register(keyCode: kVK_ANSI_F) { [weak self] in self?.drags.toggleZoom() }
         for (i, code) in HotKeys.digitKeyCodes.enumerated() {
             keys.register(keyCode: code) { [weak self] in
                 guard let self, i < self.store.settings.allLayouts.count else { return }

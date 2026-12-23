@@ -37,7 +37,7 @@ jobs:
   # processes started from a workflow to control the computer.
   e2e:
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: macos-15-intel # the Apple silicon runners are often all taken
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

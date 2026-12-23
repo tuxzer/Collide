@@ -31,6 +31,8 @@ Sources/
     GhostClassifier     Decides which windows never collide
     Collision.swift     The collision engine (drag start + current frame -> neighbour frames), swap
     Separation.swift    The solver under it: closest arrangement with no overlaps
+    MoveHistory.swift   Where windows were before each step, for undo
+    FocusZoom.swift     Grows one window and shrinks the rest around it
     Visibility.swift    Which windows are buried and stay out of a drag
     Snapping.swift      Soft snapping to layout slots, screen edges and neighbours
     WindowStore         Event-sourced window list: WindowEvent in, WindowChange out
@@ -71,7 +73,8 @@ and `Settings.swift` (the Codable settings model).
   (per-app Collide / Float / Ignore, float size), Shortcuts (drag modifier).
 
 Shortcuts: ⌃⌥Space popup, ⌃⌥Return apply the suggestion, ⌃⌥1–9 apply a
-layout, ⌃⌥C toggle collisions.
+layout, ⌃⌥Z undo, ⌃⌥F focus zoom, ⌃⌥C toggle collisions. None of them need
+Input Monitoring: macOS only tells Collide about these exact combinations.
 
 Every setting is live: gap and edge padding, snapping strength, neighbour
 mode (shrink / push / stop at edge), collisions on/off (⌃⌥C), smooth
@@ -115,6 +118,15 @@ while that disturbs the windows less.
 **`WindowMover`** talks to each app on its own queue and only sends the newest
 target, so a slow app can't hold up the drag. It checks that windows arrived,
 retries, and reports sizes apps refuse.
+
+### Undo and focus zoom
+
+- **⌃⌥Z** puts windows back where they were before the last drag, layout or new
+  window, up to 30 steps (`MoveHistory`). Steps on another workspace wait until
+  you're back there.
+- **⌃⌥F** grows the current window to 70% of the screen and shrinks the others
+  around it (`FocusZoom`). Press it again, or ⌃⌥Z, to put everything back. With
+  another window focused, the zoom moves to that one.
 
 ### Ghost windows
 

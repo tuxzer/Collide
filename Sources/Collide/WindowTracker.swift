@@ -67,6 +67,18 @@ final class WindowTracker: NSObject {
         return observers[pid]?.windows[id]
     }
 
+    /// The window you're typing in. Asks the frontmost app, because switching
+    /// back to an app doesn't always announce which of its windows has focus.
+    func focusedWindow() -> WindowID? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ownPID else { return nil }
+        let pid = app.processIdentifier
+        guard let id = AXUIElementCreateApplication(pid).element(kAXFocusedWindowAttribute)?.windowID else {
+            return store.focusedID.flatMap { store[$0]?.pid == pid ? $0 : nil }
+        }
+        if store[id] == nil { refresh(pid: pid) }
+        return id
+    }
+
     // MARK: Discovery
 
     /// Full rescan of every app's windows. Idempotent: the store ignores no-ops.

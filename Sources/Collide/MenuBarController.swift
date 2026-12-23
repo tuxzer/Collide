@@ -10,6 +10,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let tracker: WindowTracker
     private let store: SettingsStore
     private let updater: Updater
+    private let drags: DragController
     private let diagnostics = NSMenu()
     private let panel = PopupPanel()
     private var monitors: [Any] = []
@@ -17,10 +18,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     var openSettings: ((SettingsTab?) -> Void)?
 
-    init(tracker: WindowTracker, store: SettingsStore, updater: Updater) {
+    init(tracker: WindowTracker, store: SettingsStore, updater: Updater, drags: DragController) {
         self.tracker = tracker
         self.store = store
         self.updater = updater
+        self.drags = drags
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
         if let button = item.button {
@@ -179,7 +181,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     @discardableResult
     func apply(_ layout: LayoutPreset, order: [WindowID]? = nil) -> Int {
-        LayoutApplier.apply(layout, order: order, tracker: tracker, settings: store.settings)
+        drags.applyLayout { record in
+            LayoutApplier.apply(layout, order: order, tracker: tracker, settings: store.settings, record: record)
+        }
     }
 
     /// For ⌃⌥Return: with the popup open, apply what it shows (the layout you

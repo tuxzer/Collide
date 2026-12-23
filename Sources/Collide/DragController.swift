@@ -21,6 +21,9 @@ import CollideCore
 ///
 /// Hold the drag modifier (Option by default, checked live so you can press
 /// it mid-drag) and drop onto another window to swap the two.
+///
+/// Undo and focus zoom live here too, because they need the same care with
+/// windows that are still on their way somewhere.
 @MainActor
 final class DragController {
     private let tracker: WindowTracker
@@ -80,6 +83,10 @@ final class DragController {
         var original: [WindowID: Rect]
         /// Remember squeezed windows so they can grow back later.
         var remembersSqueeze: Bool
+        /// Where everything was before, for undo.
+        var undo: [WindowID: Rect]
+        /// This is a focus zoom, not a drop.
+        var isZoom = false
     }
     private var settling: Settling?
     /// Settling cut short by a mouse-down. Picked up again if that was just a click.
@@ -93,6 +100,11 @@ final class DragController {
     private var learnedAt: [WindowID: TimeInterval] = [:]
     /// Windows a drop squeezed: what we made them, what they were, and who did it.
     private var squeezed: [WindowID: (now: Rect, before: Rect, by: WindowID)] = [:]
+
+    private var history = MoveHistory()
+    /// Zoomed windows: every frame before and after zooming.
+    private struct Zoom { var before: [WindowID: Rect]; var after: [WindowID: Rect] }
+    private var zooms: [WindowID: Zoom] = [:]
 
     /// Windows that just opened and still have to be fitted in.
     private struct NewWindow { var frame: Rect?; var looks = 0 }
@@ -169,7 +181,17 @@ final class DragController {
         interrupted = unfinished
         guard settings.collisionsEnabled, tracker.isRunning else { return }
         for (id, t) in learnedAt where now - t > 120 { learnedAt[id] = nil; learnedMinSizes[id] = nil }
-        press = Press(point: p, windows: visibleWindows())
+        press = Press(point: p, windows: visibleWindows().map { startFrame($0, pressedAt: p) })
+    }
+
+    /// On a busy Mac the press can reach us late, with the window already a
+    /// few points along. The tracker still knows where it was before that.
+    private func startFrame(_ w: WindowServer.Info, pressedAt p: Point) -> WindowServer.Info {
+        let mouse = Self.axPoint(nil)
+        let late = max(abs(mouse.x - p.x), abs(mouse.y - p.y))
+        guard late > 0.5, w.frame.insetBy(-14 - late).contains(p),
+              let known = tracker.store[w.id]?.frame, known.isClose(to: w.frame, tolerance: late + 1) else { return w }
+        return WindowServer.Info(id: w.id, pid: w.pid, frame: known)
     }
 
     /// Windows really on screen right now, front to back. The tracker's store
@@ -185,6 +207,14 @@ final class DragController {
     private static func screen(at p: Point) -> Screen? {
         NSScreen.screens.first { LayoutApplier.axRect($0.frame).contains(p) }
             .map { Screen(full: LayoutApplier.axRect($0.frame), area: LayoutApplier.axRect($0.visibleFrame)) }
+    }
+
+    /// The display with most of the window on it. Its centre isn't enough: a
+    /// window can hang so far off the bottom that its centre is on no display.
+    private static func screen(showing frame: Rect) -> Screen? {
+        func shown(_ s: NSScreen) -> Double { frame.intersection(LayoutApplier.axRect(s.frame))?.area ?? 0 }
+        guard let best = NSScreen.screens.max(by: { shown($0) < shown($1) }), shown(best) > 0 else { return nil }
+        return Screen(full: LayoutApplier.axRect(best.frame), area: LayoutApplier.axRect(best.visibleFrame))
     }
 
     // MARK: Identify
@@ -211,6 +241,7 @@ final class DragController {
             guard isManaged(w.id), let el = tracker.element(for: w.id),
                   let screen = Self.screen(at: w.frame.center) ?? Self.screen(at: p.point) else { continue }
             tracker.isPaused = true
+            if let s = interrupted { conclude(s, frames: s.sent) }
             interrupted = nil
             drag = Drag(active: w, element: el, windows: p.windows, screen: screen,
                         session: session(active: w.id, start: w.frame, windows: p.windows, on: screen))
@@ -225,7 +256,7 @@ final class DragController {
 
     /// Everything `CollisionEngine` needs to know about one display.
     private func session(active: WindowID, start: Rect, windows: [WindowServer.Info], on screen: Screen) -> DragSession {
-        let here = windows.filter { $0.id != active && screen.full.contains($0.frame.center) }
+        let here = windows.filter { $0.id != active && Self.screen(showing: $0.frame) == screen }
         // Pick up windows the tracker hasn't heard of yet (new apps, missed
         // notifications) so they collide too.
         for pid in Set(here.filter { tracker.store[$0.id] == nil }.map(\.pid)) { tracker.refresh(pid: pid) }
@@ -435,9 +466,10 @@ final class DragController {
 
     // MARK: Settle
 
-    private func settle(_ session: DragSession, sent: [WindowID: Rect], remembersSqueeze: Bool) {
+    private func settle(_ session: DragSession, sent: [WindowID: Rect], remembersSqueeze: Bool, isZoom: Bool = false) {
         settling = Settling(session: session, startedAt: now, sent: sent, before: session.others, original: session.others,
-                            remembersSqueeze: remembersSqueeze)
+                            remembersSqueeze: remembersSqueeze,
+                            undo: session.others.merging([session.activeID: session.start]) { _, a in a }, isZoom: isZoom)
         tracker.isPaused = true
         waitForArrival()
     }
@@ -511,9 +543,23 @@ final class DragController {
     }
 
     private func finishSettling(live: [WindowID: Rect]) {
-        if let s = settling { rememberSqueezed(s, live: live) }
+        if let s = settling {
+            if !s.isZoom { rememberSqueezed(s, live: live) }
+            conclude(s, frames: managedFrames())
+        }
         settling = nil
         resume()
+    }
+
+    /// The windows' final frames are known: remember them for undo or unzoom.
+    private func conclude(_ s: Settling, frames: [WindowID: Rect]) {
+        if s.isZoom {
+            let id = s.session.activeID
+            guard let before = zooms[id]?.before else { return }
+            zooms[id] = Zoom(before: before, after: frames.filter { before[$0.key] != nil })
+        } else {
+            history.record(before: s.undo, after: frames)
+        }
     }
 
     /// Nothing is moving any more: catch up on what we put off.
@@ -529,7 +575,8 @@ final class DragController {
             var before = start
             if let old = squeezed[id], old.by == by, start.isClose(to: old.now, tolerance: 3) { before = old.before }
             let isSmaller = f.width < before.width - 2 || f.height < before.height - 2
-            let isInside = before.insetBy(-3).intersection(f)?.isClose(to: f, tolerance: 0.01) ?? false
+            // Making room can also nudge it a little past where it was.
+            let isInside = (before.intersection(f)?.area ?? 0) >= 0.9 * f.area
             squeezed[id] = s.remembersSqueeze && isSmaller && isInside ? (now: f, before: before, by: by) : nil
         }
     }
@@ -590,11 +637,12 @@ final class DragController {
     private func windowClosed(_ id: WindowID) {
         newWindows[id] = nil
         learnedMinSizes[id] = nil
+        history.forget(id)
+        zooms[id] = nil
         let mine = squeezed.filter { $0.value.by == id }
         squeezed = squeezed.filter { $0.value.by != id && $0.key != id }
         guard settings.collisionsEnabled, !mine.isEmpty, press == nil, drag == nil, settling == nil else { return }
-        var frames = Dictionary(visibleWindows().filter { isManaged($0.id) }.map { ($0.id, $0.frame) },
-                                uniquingKeysWith: { a, _ in a })
+        var frames = managedFrames()
         frames[id] = nil
         let from = frames
         var targets: [WindowID: Rect] = [:]
@@ -605,6 +653,114 @@ final class DragController {
             frames[wid] = s.before
         }
         glide(targets, from: from)
+        history.record(before: from, after: from.merging(targets) { _, t in t })
+    }
+
+    // MARK: Undo and focus zoom
+
+    /// Move windows into a layout, as one step that can be undone.
+    func applyLayout(_ apply: (_ record: (_ before: [WindowID: Rect], _ after: [WindowID: Rect]) -> Void) -> Int) -> Int {
+        if let (frames, unfinished) = pauseForShortcut() {
+            if let unfinished { conclude(unfinished, frames: frames) }
+            resume()
+        }
+        return apply { history.record(before: $0, after: $1) }
+    }
+
+    /// Put windows back where they were before the last drag, layout, zoom or new window.
+    func undo() {
+        guard let (frames, unfinished) = pauseForShortcut() else { return }
+        if let unfinished { conclude(unfinished, frames: frames) }
+        if let id = zoomed(in: frames) { return unzoom(id, from: frames) }
+        let screens = LayoutApplier.screenRects
+        guard let back = history.undo(current: frames)?.filter({ !LayoutApplier.isParked($0.value, screens: screens) }),
+              !back.isEmpty else { return carryOn(unfinished) }
+        Log.info("undo  \(back.count) window(s)")
+        putBack(back, from: frames)
+    }
+
+    /// Grow the focused window and shrink its neighbours around it, or put
+    /// them back if it's already zoomed.
+    func toggleZoom() {
+        guard let id = tracker.focusedWindow(), let (frames, unfinished) = pauseForShortcut() else { return }
+        if let unfinished { conclude(unfinished, frames: frames) }
+        let zoomedNow = zoomed(in: frames)
+        if zoomedNow == id { return unzoom(id, from: frames) }
+
+        // From one zoomed window straight to another: start from how things
+        // were before the first, so that is also where zooming out returns to.
+        var base = frames
+        if let zoomedNow, let zoom = zooms[zoomedNow] {
+            for (wid, f) in zoom.before where frames[wid] != nil { base[wid] = f }
+        }
+        tracker.recheckGhost(id)
+        guard let start = base[id], let screen = Self.screen(showing: start) else { return carryOn(unfinished) }
+        let windows = visibleWindows().map { WindowServer.Info(id: $0.id, pid: $0.pid, frame: base[$0.id] ?? $0.frame) }
+        let s = session(active: id, start: start, windows: windows, on: screen)
+        guard let res = FocusZoom.zoom(s, config: EngineConfig(settings: settings)) else {
+            Log.info("zoom  #\(id): no room to grow")
+            return carryOn(unfinished)
+        }
+        Log.info("zoom  #\(id) \(start) -> \(res.active)")
+        // Windows only the first zoom had moved go back too.
+        var targets = base.filter { frames[$0.key]?.isClose(to: $0.value, tolerance: 3) == false }
+        targets.merge(res.frames) { _, new in new }
+        targets[id] = res.active
+        if let zoomedNow { zooms[zoomedNow] = nil }
+        zooms[id] = Zoom(before: base.filter { targets[$0.key] != nil }, after: targets)
+        glide(targets, from: frames)
+        settle(s, sent: targets, remembersSqueeze: false, isZoom: true)
+    }
+
+    /// The zoomed window, if everything is still the way zooming left it.
+    private func zoomed(in frames: [WindowID: Rect]) -> WindowID? {
+        zooms.first { id, z in
+            frames[id] != nil && z.after.allSatisfy { wid, f in frames[wid]?.isClose(to: f, tolerance: 4) ?? true }
+        }?.key
+    }
+
+    private func unzoom(_ id: WindowID, from frames: [WindowID: Rect]) {
+        Log.info("zoom  #\(id) back")
+        let before = zooms.removeValue(forKey: id)?.before ?? [:]
+        putBack(before.filter { frames[$0.key] != nil }, from: frames)
+    }
+
+    /// Stop whatever is still moving, unless a drag is going on. Returns where
+    /// windows are, or are about to arrive, and the drop that was being checked.
+    private func pauseForShortcut() -> (frames: [WindowID: Rect], unfinished: Settling?)? {
+        guard tracker.isRunning, press == nil, drag == nil, NSEvent.pressedMouseButtons & 1 == 0 else { return nil }
+        animator.cancel()
+        let unfinished = settling ?? interrupted
+        abandon()
+        let arriving = unfinished?.sent ?? [:]
+        let frames = managedFrames()
+        return (frames.merging(arriving.filter { frames[$0.key] != nil }) { _, a in a }, unfinished)
+    }
+
+    /// The shortcut had nothing to do: go back to checking the last drop.
+    private func carryOn(_ unfinished: Settling?) {
+        interrupted = unfinished
+        nothingDragged()
+    }
+
+    /// Exactly these frames, without resolving overlaps: that's how it was.
+    private func putBack(_ targets: [WindowID: Rect], from frames: [WindowID: Rect]) {
+        tracker.isPaused = true
+        glide(targets, from: frames)
+        resumeOnArrival(startedAt: now)
+    }
+
+    private func resumeOnArrival(startedAt: TimeInterval) {
+        let g = generation
+        after(0.04) { [weak self] in
+            guard let self, self.generation == g else { return }
+            let isMoving = self.animator.isRunning || !self.mover.isIdle
+            if isMoving && self.now - startedAt < 2 { self.resumeOnArrival(startedAt: startedAt) } else { self.resume() }
+        }
+    }
+
+    private func managedFrames() -> [WindowID: Rect] {
+        Dictionary(visibleWindows().filter { isManaged($0.id) }.map { ($0.id, $0.frame) }, uniquingKeysWith: { a, _ in a })
     }
 
     // MARK: Helpers
