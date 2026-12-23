@@ -199,6 +199,14 @@ final class DragController {
             .map { Screen(full: LayoutApplier.axRect($0.frame), area: LayoutApplier.axRect($0.visibleFrame)) }
     }
 
+    /// The display with most of the window on it. Its centre isn't enough: a
+    /// window can hang so far off the bottom that its centre is on no display.
+    private static func screen(showing frame: Rect) -> Screen? {
+        func shown(_ s: NSScreen) -> Double { frame.intersection(LayoutApplier.axRect(s.frame))?.area ?? 0 }
+        guard let best = NSScreen.screens.max(by: { shown($0) < shown($1) }), shown(best) > 0 else { return nil }
+        return Screen(full: LayoutApplier.axRect(best.frame), area: LayoutApplier.axRect(best.visibleFrame))
+    }
+
     // MARK: Identify
 
     /// See if one of the windows near where the mouse went down has started moving.
@@ -238,7 +246,7 @@ final class DragController {
 
     /// Everything `CollisionEngine` needs to know about one display.
     private func session(active: WindowID, start: Rect, windows: [WindowServer.Info], on screen: Screen) -> DragSession {
-        let here = windows.filter { $0.id != active && screen.full.contains($0.frame.center) }
+        let here = windows.filter { $0.id != active && Self.screen(showing: $0.frame) == screen }
         // Pick up windows the tracker hasn't heard of yet (new apps, missed
         // notifications) so they collide too.
         for pid in Set(here.filter { tracker.store[$0.id] == nil }.map(\.pid)) { tracker.refresh(pid: pid) }
@@ -537,7 +545,8 @@ final class DragController {
     private func conclude(_ s: Settling, frames: [WindowID: Rect]) {
         if s.isZoom {
             let id = s.session.activeID
-            zooms[id]?.after = frames.filter { zooms[id]?.before[$0.key] != nil }
+            guard let before = zooms[id]?.before else { return }
+            zooms[id] = Zoom(before: before, after: frames.filter { before[$0.key] != nil })
         } else {
             history.record(before: s.undo, after: frames)
         }
@@ -674,7 +683,7 @@ final class DragController {
             for (wid, f) in zoom.before where frames[wid] != nil { base[wid] = f }
         }
         tracker.recheckGhost(id)
-        guard let start = base[id], let screen = Self.screen(at: start.center) else { return carryOn(unfinished) }
+        guard let start = base[id], let screen = Self.screen(showing: start) else { return carryOn(unfinished) }
         let windows = visibleWindows().map { WindowServer.Info(id: $0.id, pid: $0.pid, frame: base[$0.id] ?? $0.frame) }
         let s = session(active: id, start: start, windows: windows, on: screen)
         guard let res = FocusZoom.zoom(s, config: EngineConfig(settings: settings)) else {

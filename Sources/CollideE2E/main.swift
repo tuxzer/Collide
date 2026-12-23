@@ -63,8 +63,10 @@ final class Driver {
     // MARK: Mouse
 
     private func post(_ type: CGEventType, _ p: Point) {
-        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: p.y),
-                mouseButton: .left)?.post(tap: .cghidEventTap)
+        let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: p.x, y: p.y),
+                        mouseButton: .left)
+        e?.flags = [] // or a shortcut's ⌃ sticks and turns this into a right click
+        e?.post(tap: .cghidEventTap)
     }
 
     /// `watching`: report how long these windows overlapped on the way.
@@ -271,6 +273,7 @@ final class Driver {
             let a = titleBar(start[0])
             drag(from: a, to: Point(x: a.x + w * 0.15, y: a.y))
             wait(0.15)
+            expect(!apps[0].frame!.isClose(to: start[0], tolerance: 20), "the drag moved something")
             shortcut(kVK_ANSI_Z); wait(1.5)
             expectFrames(apps, start, "everything is back")
         }
