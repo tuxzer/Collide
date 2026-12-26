@@ -2,14 +2,17 @@
 # Build Collide.app (menu bar app) into ./build. macOS only.
 #   scripts/bundle.sh            # release build
 #   scripts/bundle.sh debug      # debug build
+# COLLIDE_ARCH=arm64 builds for Apple silicon on an Intel Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CONFIG="${1:-release}"
 APP="build/Collide.app"
 
-swift build -c "$CONFIG"
-BIN="$(swift build -c "$CONFIG" --show-bin-path)/Collide"
+FLAGS=(-c "$CONFIG")
+if [ -n "${COLLIDE_ARCH:-}" ]; then FLAGS+=(--arch "$COLLIDE_ARCH"); fi
+swift build "${FLAGS[@]}"
+BIN="$(swift build "${FLAGS[@]}" --show-bin-path)/Collide"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

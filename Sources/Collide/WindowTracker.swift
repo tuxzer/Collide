@@ -30,6 +30,9 @@ final class WindowTracker: NSObject {
     }
     private var missed: [WindowID: Bool] = [:] // id -> was it resized?
 
+    /// Where a window was before it started its latest run of moves.
+    private var runs: [WindowID: (from: Rect, last: TimeInterval)] = [:]
+
     private var observers: [pid_t: AppObserver] = [:]
     private var launchTimes: [pid_t: TimeInterval] = [:]
     /// How often each window was classified as a ghost again after a second look.
@@ -65,6 +68,13 @@ final class WindowTracker: NSObject {
     func element(for id: WindowID) -> AXUIElement? {
         guard let pid = store[id]?.pid else { return nil }
         return observers[pid]?.windows[id]
+    }
+
+    /// Where a window last stood still. News of a drag can get here before
+    /// the mouse press that started it, so the latest frame isn't enough.
+    func restingFrame(of id: WindowID) -> Rect? {
+        if let r = runs[id], ProcessInfo.processInfo.systemUptime - r.last < 0.4 { return r.from }
+        return store[id]?.frame
     }
 
     /// The window you're typing in. Asks the frontmost app, because switching
@@ -272,7 +282,16 @@ final class WindowTracker: NSObject {
     private func emit(_ event: WindowEvent) {
         let changes = store.apply(event)
         guard !changes.isEmpty else { return }
-        for c in changes { Log.info(describe(c)) }
+        for c in changes {
+            Log.info(describe(c))
+            if case let .moved(id, old, _) = c {
+                let now = ProcessInfo.processInfo.systemUptime
+                let isSameRun = runs[id].map { now - $0.last < 0.4 } ?? false
+                runs[id] = (from: isSameRun ? runs[id]!.from : old, last: now)
+            } else if case .closed(let w) = c {
+                runs[w.id] = nil
+            }
+        }
         onChange?(changes)
         for case .closed(let w) in changes { onWindowClosed?(w.id) }
     }

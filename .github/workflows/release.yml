@@ -19,8 +19,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel # the Apple silicon runners are often all taken
     env:
+      COLLIDE_ARCH: arm64
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -49,6 +50,11 @@ jobs:
           echo "COLLIDE_SIGN_IDENTITY=Collide Releases" >> "$GITHUB_ENV"
       - name: Build app bundle
         run: scripts/bundle.sh
+      - name: Check it runs on Apple silicon and is signed
+        run: |
+          lipo -info build/Collide.app/Contents/MacOS/Collide
+          lipo build/Collide.app/Contents/MacOS/Collide -verify_arch arm64
+          codesign --verify --strict --verbose=2 build/Collide.app
       - name: Zip app
         run: ditto -c -k --keepParent build/Collide.app "build/Collide-$VERSION.zip"
       - name: Create release if missing

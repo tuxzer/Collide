@@ -190,7 +190,7 @@ final class DragController {
         let mouse = Self.axPoint(nil)
         let late = max(abs(mouse.x - p.x), abs(mouse.y - p.y))
         guard late > 0.5, w.frame.insetBy(-14 - late).contains(p),
-              let known = tracker.store[w.id]?.frame, known.isClose(to: w.frame, tolerance: late + 1) else { return w }
+              let known = tracker.restingFrame(of: w.id), known.isClose(to: w.frame, tolerance: late + 1) else { return w }
         return WindowServer.Info(id: w.id, pid: w.pid, frame: known)
     }
 
