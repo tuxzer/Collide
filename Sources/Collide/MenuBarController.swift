@@ -81,12 +81,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         let size = host.fittingSize
         panel.contentView = host
 
-        // Card's top-right sits under the status item (the view pads 30 px sideways for the shadow).
-        let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
-        let screen = buttonWindow.screen ?? NSScreen.main
-        var x = anchor.maxX + 30 - size.width + 20
-        if let vf = screen?.visibleFrame { x = min(max(x, vf.minX), vf.maxX - size.width + 30) }
-        let y = anchor.minY - 2 - size.height
+        // Centred at the top of the screen, just under the notch where there is one.
+        guard let screen = buttonWindow.screen ?? NSScreen.main else { return }
+        let menuBarBottom = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil)).minY
+        let x = screen.frame.midX - size.width / 2
+        let y = min(menuBarBottom, screen.frame.maxY - screen.safeAreaInsets.top) - 2 - size.height
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         panel.orderFrontRegardless()
         panel.makeKey()

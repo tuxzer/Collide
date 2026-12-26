@@ -99,6 +99,17 @@ final class Driver {
         }
     }
 
+    /// Where Collide's menu bar popup is, if it's open.
+    private func popupFrame() -> Rect? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in windows where w[kCGWindowOwnerName as String] as? String == "Collide"
+            && w[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) {
+            guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { continue }
+            return Rect(x: r.minX, y: r.minY, width: r.width, height: r.height)
+        }
+        return nil
+    }
+
     private func wait(_ s: Double) { usleep(useconds_t(s * 1_000_000)) }
     private func titleBar(_ r: Rect) -> Point { Point(x: r.minX + r.width * 0.6, y: r.minY + 10) }
 
@@ -295,6 +306,14 @@ final class Driver {
             shortcut(kVK_ANSI_Z); wait(1.5)
             expectFrames(apps, start, "undo puts it back too, even halfway")
         }
+
+        print("\nThe popup opens in the middle of the screen")
+        shortcut(kVK_Space); wait(1)
+        let popup = popupFrame()
+        expect(popup.map { abs($0.midX - NSScreen.screens[0].frame.midX) <= 1 && abs($0.minY - area.minY) < 12 } ?? false,
+               "centred, right under the menu bar: \(popup.map { "\($0)" } ?? "not open")")
+        shortcut(kVK_Space); wait(0.5)
+        expect(popupFrame() == nil, "the shortcut closes it again")
 
         print("\nA new window opens over a big one")
         let big = TestApp("Big"), new = TestApp("New")

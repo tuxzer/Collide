@@ -57,7 +57,8 @@ and `Settings.swift` (the Codable settings model).
 
 ## Settings and menu bar
 
-- **Left click** the menu bar icon: suggestion popup. It counts the windows on
+- **Left click** the menu bar icon: suggestion popup, centred under the notch
+  (or the middle of the menu bar). It counts the windows on
   the focused display and leads with a layout ("4 windows, try Half + three"),
   with a big preview, an Apply button and alternatives.
 - **Rearrange windows in the popup**: the preview shows your real windows in
